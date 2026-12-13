@@ -8,7 +8,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  TINYASR_REV: "529f4b15dcef77c7f05787aa0f056b9a29fc5dc5"
+  TINYASR_REV: "525b2b7746dc7d08d89227741956cae111c31232"
 
 jobs:
   build:
