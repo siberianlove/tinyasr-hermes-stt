@@ -88,7 +88,7 @@ jobs:
           case "${{ matrix.target }}" in
             *windows*) echo "skip ctypes cdylib check on Windows (DLL search-path variance)" ;;
             *)
-              if [ -f libtinyasr.dylib ]; then LIB=libtinyasr.dylib; else LIB=libtinyasr.so; fi
+              if [ -f libtinyasr.dylib ]; then LIB="$PWD/libtinyasr.dylib"; else LIB="$PWD/libtinyasr.so"; fi
               PY="$(command -v python3 || command -v python)"
               "$PY" -c "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); lib.tinyasr_version.restype=ctypes.c_uint32; v=lib.tinyasr_version(); assert v>0, v; print('cdylib loads, ABI v%d'%v)" "$LIB"
               ;;
