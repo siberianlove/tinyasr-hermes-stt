@@ -1,6 +1,6 @@
 # tinyasr-hermes-stt
 
-Local, offline speech-to-text for [Hermes Agent](https://hermes-agent.nousresearch.com)
+Local, offline speech-to-text for [Hermes Agent](https://hermes-agent.nousresearch.com),
 powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 
 - **Live streaming dictation** — partial transcripts appear as you speak
@@ -9,27 +9,55 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
   languages (e.g. English / Russian / Ukrainian), or pin one language
 - **Fully local** — no cloud, no API keys, audio never leaves your machine
 
-## Install
+## Install — one command
 
-**Prerequisite:** [ffmpeg](https://ffmpeg.org) must be installed and on PATH
+**Prerequisites:** [Hermes Agent](https://hermes-agent.nousresearch.com)
+>= 0.23.0, and [ffmpeg](https://ffmpeg.org) on PATH
 (`brew install ffmpeg` / `winget install ffmpeg` / `apt install ffmpeg`).
 
-```bash
-# One command (once releases are published — see below):
-bash <(curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/main/installer/install.sh)
+**macOS / Linux:**
 
-# Or from a clone:
-hermes plugins install siberianlove/tinyasr-hermes-stt
-bash installer/install.sh          # downloads native lib + models, configures Hermes
-hermes gateway restart
+```bash
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.0/installer/install.sh | bash
 ```
 
-The installer lays out files under the platform data directory
-(`~/.local/share/tinyasr-hermes-stt` on Linux, `~/Library/Application Support/...`
-on macOS, `%LOCALAPPDATA%\tinyasr-hermes-stt` on Windows) and merges only
-`stt.*` keys into `~/.hermes/config.yaml` (after a timestamped backup).
+**Windows (PowerShell):**
 
-### Configuration
+```powershell
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.0/installer/install.ps1 | iex
+```
+
+The installer downloads the prebuilt native library + CLI for your OS/arch
+(SHA-256 verified against the release), downloads the speech models from
+upstream (SHA-256 pinned — it refuses unpinned or changed models), installs
+the plugin, and merges only `stt.*` keys into your Hermes config **after a
+timestamped backup**. Restart the gateway (or the Desktop app) afterwards.
+
+Options — env vars for the piped form, flags for the clone form:
+
+| | env | flag | default |
+|---|---|---|---|
+| Language model | `TINYASR_MODEL` | `--model` | `en-ru-uk` (see [MODELS.md](MODELS.md)) |
+| Install root | `TINYASR_HOME` | — | platform data dir |
+| Skip config changes | — | `--no-config` | config merged |
+| Skip plugin install | — | `--no-plugin` | plugin installed |
+| Preview only | — | `--dry-run` | — |
+
+**From a clone** (e.g. to inspect before running):
+
+```bash
+git clone https://github.com/siberianlove/tinyasr-hermes-stt && cd tinyasr-hermes-stt
+bash installer/install.sh            # macOS / Linux
+```
+
+```powershell
+git clone https://github.com/siberianlove/tinyasr-hermes-stt; cd tinyasr-hermes-stt
+powershell -ExecutionPolicy Bypass -File installer\install.ps1   # Windows
+```
+
+## Configuration
+
+The installer writes (only these keys):
 
 ```yaml
 stt:
@@ -37,6 +65,12 @@ stt:
   provider: tinyasr-stream
   streaming: true
   language: auto        # or a fixed code: ru, en, uk, ...
+  providers:
+    tinyasr:
+      type: command
+      command: '"<data-root>/bin/tinyasr-hermes-stt" transcribe --input {input_path} --output {output_path} --language {language}'
+      format: txt
+      timeout: 300
 ```
 
 `language: auto` uses all languages the model knows, detecting the language
@@ -56,7 +90,7 @@ universal and shared by all language models.
 | | |
 |---|---|
 | Hermes Agent | >= 0.23.0 |
-| OS/arch | macOS (arm64/x86_64), Linux (x86_64/arm64), Windows (x86_64) |
+| OS/arch | macOS (arm64/x86_64), Linux (x86_64/arm64), Windows (x86_64/arm64) |
 | ffmpeg | any recent build, on PATH |
 | Python | stdlib only (ctypes); no pip dependencies |
 
@@ -66,16 +100,21 @@ universal and shared by all language models.
   cdylib session API; partials stream live to the Hermes UI.
 - **Batch**: `transcribe()` shells out to the bundled `tinyasr-hermes-stt`
   CLI (Rust), which decodes via ffmpeg and runs full-context recognition.
-- Binaries are built per-platform in CI (`.github/workflows/build.yml`)
-  and attached to GitHub Releases; the installer verifies them. Nothing
-  native is committed to this repository.
+- Binaries are built per-platform in CI (`.github/workflows/build.yml`,
+  6 targets) and attached to GitHub Releases with **build-provenance
+  attestations**; nothing native is committed to this repository. Verify a
+  download with:
+
+  ```bash
+  gh attestation verify <file> -R siberianlove/tinyasr-hermes-stt
+  ```
 
 ### Disclosure
 
 - **Network**: the installer downloads release assets (this repo) and model
   files (upstream tinyasr), both SHA-256 verified. Runtime is fully offline.
 - **Shell**: the CLI spawns `ffmpeg` as a subprocess; the installer runs
-  `hermes plugins install`.
+  `hermes plugins install` and `hermes config set`.
 - **Background processes**: none.
 
 ## License
@@ -87,6 +126,5 @@ universal and shared by all language models.
 
 ## Status
 
-Pre-release. The repository structure, plugin code and CI skeleton are in
-place (Phase 9 / P1); release assets and the finished installer land in
-P2–P5.
+**v1.0.0 — live.** Prebuilt binaries for 6 targets on
+[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.0).

@@ -115,8 +115,20 @@ if (-not $DryRun) {
 }
 
 # --- 3. Models (SHA-256 pinned in pins.txt) -----------------------------------
-$PinsFile = Join-Path $PSScriptRoot "pins.txt"
-if (-not (Test-Path $PinsFile)) { Die "pins.txt not found next to install.ps1" }
+# pins.txt: local copy when run from a clone; when piped (irm | iex) there
+# is no script root, so fetch the pins from the release tag (direct download,
+# also in DryRun, so pin checks stay meaningful).
+$PinsFile = $null
+if ($PSScriptRoot) {
+    $localPins = Join-Path $PSScriptRoot "pins.txt"
+    if (Test-Path $localPins) { $PinsFile = $localPins }
+}
+if (-not $PinsFile) {
+    $PinsFile = Join-Path $Tmp "pins.txt"
+    try {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ReleaseTag/installer/pins.txt" -OutFile $PinsFile -UseBasicParsing
+    } catch { Die "could not fetch pins.txt from the $ReleaseTag release ($_)" }
+}
 $pins = @{}
 Get-Content $PinsFile | ForEach-Object {
     if ($_ -match '^([a-fA-F0-9]{64})\s+(\S+)$') { $pins[$Matches[2]] = $Matches[1] }

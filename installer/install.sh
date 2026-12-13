@@ -151,9 +151,18 @@ fi
 # ---------------------------------------------------------------------------
 # 3. Models from upstream tinyasr (SHA-256 pinned in installer/pins.txt)
 # ---------------------------------------------------------------------------
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PINS_FILE="$SCRIPT_DIR/pins.txt"
-[[ -f "$PINS_FILE" ]] || die "pins.txt not found next to install.sh"
+# pins.txt: use the local copy (clone/git flow) when available; when the
+# script is piped (curl | bash / bash <(curl ...)) there is no script root,
+# so fetch the pins from the release tag (small read-only metadata fetch,
+# also performed in dry-run so pin checks stay meaningful).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+if [[ -n "${SCRIPT_DIR:-}" && -f "$SCRIPT_DIR/pins.txt" ]]; then
+  PINS_FILE="$SCRIPT_DIR/pins.txt"
+else
+  PINS_FILE="$TMP_DIR/pins.txt"
+  fetch "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$RELEASE_TAG/installer/pins.txt" "$PINS_FILE" \
+    || die "could not fetch pins.txt from the $RELEASE_TAG release"
+fi
 
 pin_for() { awk -v n="$1" '$2==n {print $1; exit}' "$PINS_FILE"; }
 
