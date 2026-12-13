@@ -21,7 +21,7 @@ $ErrorActionPreference = "Stop"
 # ---------------------------------------------------------------------------
 # Config (filled in at P5 when the repo + releases exist)
 # ---------------------------------------------------------------------------
-$RepoOwner = "YOUR_GITHUB"          # TODO(P5): real GitHub owner
+$RepoOwner = "siberianlove"          # TODO(P5): real GitHub owner
 $RepoName = "tinyasr-hermes-stt"
 $ReleaseTag = "v1.0.0"              # TODO(P5): first release tag
 

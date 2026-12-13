@@ -16,10 +16,10 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 
 ```bash
 # One command (once releases are published — see below):
-bash <(curl -fsSL https://raw.githubusercontent.com/YOUR_GITHUB/tinyasr-hermes-stt/main/installer/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/main/installer/install.sh)
 
 # Or from a clone:
-hermes plugins install YOUR_GITHUB/tinyasr-hermes-stt
+hermes plugins install siberianlove/tinyasr-hermes-stt
 bash installer/install.sh          # downloads native lib + models, configures Hermes
 hermes gateway restart
 ```

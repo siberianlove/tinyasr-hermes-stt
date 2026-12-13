@@ -15,7 +15,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Config (filled in at P5 when the repo + releases exist)
 # ---------------------------------------------------------------------------
-REPO_OWNER="YOUR_GITHUB"          # TODO(P5): real GitHub owner
+REPO_OWNER="siberianlove"          # TODO(P5): real GitHub owner
 REPO_NAME="tinyasr-hermes-stt"
 RELEASE_TAG="v1.0.0"              # TODO(P5): first release tag
 UPSTREAM_TINYASR_REV="529f4b15dcef77c7f05787aa0f056b9a29fc5dc5"
