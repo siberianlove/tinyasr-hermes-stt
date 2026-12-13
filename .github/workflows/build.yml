@@ -70,14 +70,110 @@ jobs:
             *)         cp adapter/target/${{ matrix.target }}/release/tinyasr-hermes-stt release-dist/ ;;
           esac
 
-      # TODO(P4): smoke test — run `tinyasr-hermes-stt check` with a tiny
-      # model fixture, or at minimum verify the binary loads (--help exits 0).
+      # ---- P4 smoke: binary launches + cdylib loads (no network) ----------
+      # The CLI has no --help (unknown command -> exit 1 + usage), so assert the
+      # binary LAUNCHES and prints usage (catches bad-arch / missing-deps /
+      # startup crashes), then load the cdylib via ctypes on unix. No model
+      # download: tinyasr_version() needs none, and the installer's `check`
+      # step exercises model loading at install time.
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -e
+          cd release-dist
+          if [ -f tinyasr-hermes-stt.exe ]; then CLI=./tinyasr-hermes-stt.exe; else CLI=./tinyasr-hermes-stt; fi
+          out="$("$CLI" 2>&1 || true)"
+          echo "$out" | grep -qi "usage" || { echo "ERROR: CLI did not print usage:"; echo "$out"; exit 1; }
+          echo "CLI launches + prints usage: OK"
+          case "${{ matrix.target }}" in
+            *windows*) echo "skip ctypes cdylib check on Windows (DLL search-path variance)" ;;
+            *)
+              if [ -f libtinyasr.dylib ]; then LIB=libtinyasr.dylib; else LIB=libtinyasr.so; fi
+              PY="$(command -v python3 || command -v python)"
+              "$PY" -c "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); lib.tinyasr_version.restype=ctypes.c_uint32; v=lib.tinyasr_version(); assert v>0, v; print('cdylib loads, ABI v%d'%v)" "$LIB"
+              ;;
+          esac
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: tinyasr-hermes-stt-${{ matrix.target }}
           path: release-dist/
 
-  # TODO(P4): release job — on tag push, attach release-dist/* to the GitHub
-  # Release and run actions/attest-build-provenance (required by the Hermes
-  # catalog rule R17 for CI-built native binaries).
+  # ---- P4 release job: tag push -> assemble, SHA256SUMS, attest, publish --
+  # Runs only on refs/tags/v*. Downloads the 5 build artifacts, renames them to
+  # the installer's expected convention (libtinyasr-<target>.<ext>,
+  # tinyasr-hermes-stt-<target>[.exe]), generates SHA256SUMS, attests build
+  # provenance (Hermes catalog rule R17), then creates the GitHub Release.
+  # Asset names + SHA256SUMS format are the contract installer/install.sh and
+  # install.ps1 rely on — keep them in sync.
+  release:
+    name: release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # create release + upload assets
+      id-token: write       # OIDC for attest-build-provenance
+      attestations: write   # publish attestations
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tinyasr-hermes-stt-*
+          path: staged
+
+      - name: Stage release assets (rename to installer convention)
+        shell: bash
+        run: |
+          set -e
+          mkdir -p release
+          for dir in staged/tinyasr-hermes-stt-*/; do
+            [ -d "$dir" ] || continue
+            target="$(basename "$dir")"
+            target="${target#tinyasr-hermes-stt-}"
+            for f in "$dir"*; do
+              [ -f "$f" ] || continue
+              base="$(basename "$f")"
+              case "$base" in
+                libtinyasr.*)           ext="${base##*.}"; cp "$f" "release/libtinyasr-${target}.${ext}" ;;
+                tinyasr.dll)            cp "$f" "release/libtinyasr-${target}.dll" ;;
+                tinyasr-hermes-stt.exe) cp "$f" "release/tinyasr-hermes-stt-${target}.exe" ;;
+                tinyasr-hermes-stt)     cp "$f" "release/tinyasr-hermes-stt-${target}" ;;
+                *) echo "UNEXPECTED FILE: $base (target $target)" >&2; exit 1 ;;
+              esac
+            done
+          done
+          echo "=== staged release assets ==="
+          ls -la release/
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        working-directory: release
+        run: |
+          sha256sum libtinyasr-* tinyasr-hermes-stt-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance (R17)
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            release/libtinyasr-*
+            release/tinyasr-hermes-stt-*
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "TinyASR STT $GITHUB_REF_NAME" \
+            --generate-notes
+
+      - name: Release summary
+        shell: bash
+        run: |
+          echo "Release: $GITHUB_REF_NAME"
+          echo "Installer asset base: https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
