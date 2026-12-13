@@ -1,0 +1,81 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  TINYASR_REV: "529f4b15dcef77c7f05787aa0f056b9a29fc5dc5"
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-apple-darwin
+            os: macos-14          # cross-build x86_64 from arm64 runner
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # ---- cdylib (libtinyasr) for the Python ctypes bridge --------------
+      # Upstream tinyasr is pinned; the cdylib crate-type is added via the
+      # patch stored in this repo (patches/tinyasr-cdylib.patch).
+      - name: Build cdylib
+        shell: bash
+        run: |
+          git clone https://github.com/dkaraush/tinyasr tinyasr-src
+          cd tinyasr-src
+          git checkout $TINYASR_REV
+          git apply ../patches/tinyasr-cdylib.patch
+          cargo build --release --features c-api --target ${{ matrix.target }}
+          mkdir -p dist
+          case "${{ matrix.target }}" in
+            *windows*) cp target/${{ matrix.target }}/release/tinyasr.dll dist/tinyasr.dll ;;
+            *apple*)   cp target/${{ matrix.target }}/release/libtinyasr.dylib dist/libtinyasr.dylib ;;
+            *)         cp target/${{ matrix.target }}/release/libtinyasr.so dist/libtinyasr.so ;;
+          esac
+
+      # ---- CLI (tinyasr-hermes-stt) --------------------------------------
+      - name: Build CLI
+        working-directory: adapter
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          mkdir -p release-dist
+          cp tinyasr-src/dist/* release-dist/
+          case "${{ matrix.target }}" in
+            *windows*) cp adapter/target/${{ matrix.target }}/release/tinyasr-hermes-stt.exe release-dist/ ;;
+            *)         cp adapter/target/${{ matrix.target }}/release/tinyasr-hermes-stt release-dist/ ;;
+          esac
+
+      # TODO(P4): smoke test — run `tinyasr-hermes-stt check` with a tiny
+      # model fixture, or at minimum verify the binary loads (--help exits 0).
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-hermes-stt-${{ matrix.target }}
+          path: release-dist/
+
+  # TODO(P4): release job — on tag push, attach release-dist/* to the GitHub
+  # Release and run actions/attest-build-provenance (required by the Hermes
+  # catalog rule R17 for CI-built native binaries).

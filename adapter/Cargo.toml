@@ -1,0 +1,22 @@
+[package]
+name = "tinyasr-hermes-stt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "TinyASR CLI for Hermes STT plugin: file transcription via ffmpeg + Zipformer models"
+
+[[bin]]
+name = "tinyasr-hermes-stt"
+path = "src/main.rs"
+
+# Pinned to the tested upstream revision (dkaraush/tinyasr).
+# The CLI uses the rlib API only; the cdylib (for the Python bridge) is
+# built separately in CI by applying patches/tinyasr-cdylib.patch.
+[dependencies]
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "529f4b15dcef77c7f05787aa0f056b9a29fc5dc5" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

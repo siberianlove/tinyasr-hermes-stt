@@ -1,0 +1,13 @@
+# Build artifacts
+adapter/target/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Downloaded binaries/models never committed (catalog rule R17)
+*.dylib
+*.so
+*.dll
+models/*.tzf
+models/*.onnx
+models/*.gz
