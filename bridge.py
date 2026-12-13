@@ -16,7 +16,10 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from . import paths
+try:
+    from . import paths
+except ImportError:  # imported as a top-level module instead of a package
+    import paths
 
 _lib: Optional[ctypes.CDLL] = None
 

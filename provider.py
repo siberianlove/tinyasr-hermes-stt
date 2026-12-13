@@ -1,39 +1,70 @@
-"""TinyASR transcription provider for Hermes.
+"""TinyASR Hermes transcription provider.
 
-Two paths:
-- Streaming (live dictation): ctypes bridge to the native library,
-  incremental partial transcripts, automatic language detection.
-- Batch (file transcription): delegates to the bundled CLI binary,
-  which shells out to ffmpeg for decoding.
+Two modes, both backed by the same native library:
 
-All binaries/models are resolved through paths.py (env override ->
-installer layout -> legacy workspace). Nothing is hardcoded to a
-specific machine.
+* Batch file transcription — delegates to the ``tinyasr-hermes-stt`` CLI
+  (ffmpeg-decoded audio in, text out). This services ``transcribe()``
+  (Voice Conversation mode, file-based STT).
+* Live streaming — ctypes bridge sessions (``streaming_capable``),
+  feeding 16 kHz mono s16le PCM chunks into the C decoder and emitting
+  partial/commit events for the dictation pipeline.
+
+The ABC contract comes from ``agent.transcription_provider`` (the module
+``PluginContext.register_transcription_provider`` maps to); sessions
+implement ``push_audio``/``finalize``/``partial_transcript``.
 """
 
 from __future__ import annotations
 
-import logging
 import os
 import subprocess
+import tempfile
 import threading
-import time
+from pathlib import Path
 from typing import Any, Optional
 
-from hermes_plugin_transcription_provider import TranscriptionProvider
+from agent.transcription_provider import (
+    TranscriptionProvider,
+    TranscriptionStreamSession,
+)
 
-from . import bridge, paths
+try:
+    from . import bridge, paths
+except ImportError:  # imported as a top-level module instead of a package
+    import sys
 
-logger = logging.getLogger("hermes.tinyasr-stream")
+    _plugin_dir = str(Path(__file__).resolve().parent)
+    if _plugin_dir not in sys.path:
+        sys.path.insert(0, _plugin_dir)
+    import bridge
+    import paths
 
-# "auto" (or empty) = use all model languages with per-turn detection.
-_AUTO_LANGUAGES = ("auto", "")
+PROVIDER_NAME = "tinyasr-stream"
+BATCH_PROVIDER_NAME = "tinyasr-batch"
+
+#: Language values that mean "let the model detect the language".
+_AUTO_LANGUAGES = {"", "auto"}
+
+#: Streaming beam search width (0 = library default).
+_STREAM_BEAM = 4
+
+
+def _resolve_language(language: Optional[str]) -> tuple[str, Optional[str]]:
+    """Map a language hint to (langs, start_lang) for the C session API.
+
+    Explicit code -> pinned to that language. ``auto``/empty/None ->
+    all model languages enabled with per-turn detection (the C API
+    treats an empty ``langs`` list as "every language the model knows").
+    """
+    if language and language.lower() not in _AUTO_LANGUAGES:
+        return language, language
+    return "", None
 
 
 class TinyASRBatchProvider(TranscriptionProvider):
-    """Calls the bundled CLI binary (tinyasr-hermes-stt) for batch transcription."""
+    """File-based transcription via the CLI binary."""
 
-    name = "tinyasr-batch"
+    name = BATCH_PROVIDER_NAME
 
     def transcribe(
         self,
@@ -41,92 +72,75 @@ class TinyASRBatchProvider(TranscriptionProvider):
         *,
         model: Optional[str] = None,
         language: Optional[str] = None,
-        **kwargs: Any,
+        **extra: Any,
     ) -> dict[str, Any]:
-        start = time.monotonic()
+        """Transcribe a file using the CLI binary.
 
-        if not os.path.exists(file_path):
-            return {
-                "success": False,
-                "transcript": "",
-                "provider": self.name,
-                "error": f"file not found: {file_path}",
-                "elapsed_seconds": round(time.monotonic() - start, 3),
-            }
-
-        cmd = [str(paths.cli_binary()), "transcribe", "--input", file_path]
-
-        if language:
-            cmd.extend(["--language", language])
-
-        if model:
-            cmd.extend(["--asr-model", model])
-
-        ffmpeg = paths.ffmpeg_binary()
-        if ffmpeg:
-            cmd.extend(["--ffmpeg", ffmpeg])
-
-        cmd.extend(["--output", "/dev/stdout"])
-
+        The CLI writes the transcript to a file (it does not support
+        stdout output), so we use a temporary output file and read it
+        back. Never raises: all failures come back as the error envelope.
+        """
+        out_fd, out_path = tempfile.mkstemp(prefix="tinyasr-transcript-", suffix=".txt")
+        os.close(out_fd)
         try:
-            proc = subprocess.run(
+            cmd = [
+                str(paths.cli_binary()),
+                "transcribe",
+                "--input", file_path,
+                "--output", out_path,
+            ]
+            if model:
+                cmd += ["--asr-model", model]
+            ffmpeg = paths.ffmpeg_binary()
+            if ffmpeg:
+                cmd += ["--ffmpeg", ffmpeg]
+            if language and language.lower() not in _AUTO_LANGUAGES:
+                # "auto"/empty -> omit the flag; the CLI default is
+                # automatic detection across all model languages.
+                cmd += ["--language", language]
+
+            result = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=300,
             )
+            if result.returncode != 0:
+                error = result.stderr.strip() or "CLI exited non-zero"
+                return self._envelope(False, "", error=error)
+            try:
+                with open(out_path, "r", encoding="utf-8") as f:
+                    transcript = f.read().strip()
+            except OSError as e:
+                return self._envelope(False, "", error=f"cannot read transcript file: {e}")
+            return self._envelope(True, transcript)
         except subprocess.TimeoutExpired:
-            return {
-                "success": False,
-                "transcript": "",
-                "provider": self.name,
-                "error": "transcription timed out (300s)",
-                "elapsed_seconds": round(time.monotonic() - start, 3),
-            }
-        except FileNotFoundError:
-            return {
-                "success": False,
-                "transcript": "",
-                "provider": self.name,
-                "error": "ffmpeg not found — install it (e.g. brew install ffmpeg)",
-                "elapsed_seconds": round(time.monotonic() - start, 3),
-            }
+            return self._envelope(False, "", error="transcription timed out")
         except Exception as e:
-            return {
-                "success": False,
-                "transcript": "",
-                "provider": self.name,
-                "error": str(e),
-                "elapsed_seconds": round(time.monotonic() - start, 3),
-            }
+            return self._envelope(False, "", error=str(e))
+        finally:
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
 
-        if proc.returncode != 0:
-            return {
-                "success": False,
-                "transcript": "",
-                "provider": self.name,
-                "error": proc.stderr.strip() or f"exit code {proc.returncode}",
-                "elapsed_seconds": round(time.monotonic() - start, 3),
-            }
-
-        transcript = proc.stdout.strip()
-        elapsed = round(time.monotonic() - start, 3)
-
+    @staticmethod
+    def _envelope(success: bool, transcript: str, error: str = "") -> dict[str, Any]:
         return {
-            "success": True,
+            "success": success,
             "transcript": transcript,
-            "provider": self.name,
-            "error": "",
-            "elapsed_seconds": elapsed,
+            "provider": BATCH_PROVIDER_NAME,
+            "error": error,
         }
 
 
-class TinyASRStreamSession:
-    """Live transcription session using the ctypes bridge.
+class TinyASRStreamSession(TranscriptionStreamSession):
+    """Live 16 kHz mono s16le PCM -> transcript via the ctypes bridge.
 
-    Streams audio chunks via push(), returns incremental partial transcripts.
-    Supports automatic language detection (per-turn switching) when the
-    language is "auto" or not specified.
+    Audio chunks arrive from a feeder thread via :meth:`push_audio`.
+    :meth:`partial_transcript` returns accumulated text (finalized word
+    tokens + provisional partial) for live captions. :meth:`finalize`
+    flushes the session and returns the standard envelope.
     """
 
     def __init__(
@@ -135,70 +149,47 @@ class TinyASRStreamSession:
         language: Optional[str] = None,
         prompt: Optional[str] = None,
         models: Optional[Any] = None,
-    ):
-        self.language = (language or "auto").strip().lower()
-        self.prompt = prompt
-        self._closed = False
-        self._lock = threading.Lock()
-        self._final_text = ""
-        self._partial_text = ""
-
-        # Models: lazy-load via bridge singleton on first use
+    ) -> None:
         self._models = models or bridge.load_models(
-            str(paths.asr_model()),
-            str(paths.vad_model()),
+            str(paths.asr_model()), str(paths.vad_model()),
         )
-
-        # Language selection: explicit code fixes the language;
-        # "auto"/empty uses ALL model languages with per-turn detection.
-        if self.language and self.language not in _AUTO_LANGUAGES:
-            languages = self.language
-            start_lang: Optional[str] = self.language
-        else:
-            languages = ""
-            start_lang = None
-
+        languages, start_lang = _resolve_language(language)
         self._session = bridge.TinyASRSession(
             models=self._models,
             languages=languages,
             start_lang=start_lang,
-            beam=4,
+            beam=_STREAM_BEAM,
         )
+        self._prompt = prompt
+        self._final_text: str = ""
+        self._partial_text: str = ""
+        self._lock = threading.Lock()
+        self._closed = False
 
-    def start(self) -> None:
-        """Start the session (no-op — bridge sessions are on-demand)."""
-        pass
-
-    def push(self, audio_chunk: bytes) -> None:
-        """Push an audio chunk (raw bytes — ffmpeg-decoded PCM expected)."""
-        if self._closed:
-            raise RuntimeError("session is closed")
-        events = self._session.push(audio_chunk)
+    def push_audio(self, chunk: bytes) -> None:
+        """Feed one chunk of 16 kHz mono s16le PCM. Processes immediately."""
         with self._lock:
-            self._process_events(events)
-
-    def push_file(self, file_path: str) -> None:
-        """Push an entire file's worth of audio in one call (batch-like)."""
-        if self._closed:
-            raise RuntimeError("session is closed")
-        data = open(file_path, "rb").read()
-        events = self._session.push(data)
-        with self._lock:
+            if self._closed:
+                return
+            events = self._session.push(chunk)
             self._process_events(events)
 
     def _process_events(self, events: list[dict]) -> None:
-        """Parse JSON events and update accumulator."""
+        """Parse JSON events and update the accumulator.
+
+        The C bridge emits nested events: ``{"type": "partial", "open":
+        [...], "tail": [...]}`` for in-flight text and ``{"type":
+        "commit", "words": [...]}`` for finalized tokens.
+        """
         for ev in events:
             ev_type = ev.get("type", "")
             if ev_type == "commit":
-                words = ev.get("words", [])
-                for w in words:
+                for w in ev.get("words", []):
                     text = w.get("text", "")
                     if text:
                         if self._final_text and not self._final_text.endswith(" "):
                             self._final_text += " "
-                        self._final_text += text
-                        self._final_text += " "
+                        self._final_text += text + " "
             elif ev_type == "partial":
                 open_items = ev.get("open", [])
                 texts = [item.get("text", "") for item in open_items if item.get("text")]
@@ -212,16 +203,11 @@ class TinyASRStreamSession:
     def partial_transcript(self) -> str:
         """Return latest text (final + provisional partial)."""
         with self._lock:
-            result = ""
             if self._partial_text:
-                result = (
-                    self._final_text.rstrip() + " " + self._partial_text
-                    if self._final_text
-                    else self._partial_text
-                )
-            else:
-                result = self._final_text.rstrip()
-            return result
+                if self._final_text:
+                    return self._final_text.rstrip() + " " + self._partial_text
+                return self._partial_text
+            return self._final_text.rstrip()
 
     def finalize(self) -> dict[str, Any]:
         """End session, flush, return envelope. Blocks until final."""
@@ -231,11 +217,10 @@ class TinyASRStreamSession:
                 events = self._session.finish()
                 self._process_events(events)
                 self._session.close()
-                transcript = self._final_text.rstrip()
                 return {
                     "success": True,
-                    "transcript": transcript,
-                    "provider": "tinyasr-stream",
+                    "transcript": self._final_text.rstrip(),
+                    "provider": PROVIDER_NAME,
                     "error": "",
                 }
             except Exception as e:
@@ -246,11 +231,11 @@ class TinyASRStreamSession:
                 return {
                     "success": False,
                     "transcript": "",
-                    "provider": "tinyasr-stream",
+                    "provider": PROVIDER_NAME,
                     "error": str(e),
                 }
 
-    def __del__(self):
+    def __del__(self) -> None:
         try:
             with self._lock:
                 self._closed = True
@@ -259,14 +244,10 @@ class TinyASRStreamSession:
             pass
 
 
-# ---------------------------------------------------------------------------
-# Main provider (combines batch + streaming)
-# ---------------------------------------------------------------------------
-
 class TinyASRProvider(TranscriptionProvider):
     """Hermes transcription provider: batch via CLI + streaming via ctypes."""
 
-    name = "tinyasr-stream"
+    name = PROVIDER_NAME
 
     @property
     def streaming_capable(self) -> bool:
@@ -280,7 +261,7 @@ class TinyASRProvider(TranscriptionProvider):
         language: Optional[str] = None,
         **extra: Any,
     ) -> dict[str, Any]:
-        """Delegates to CLI binary (same as batch provider)."""
+        """Delegates to the batch CLI path."""
         return TinyASRBatchProvider().transcribe(
             file_path, model=model, language=language, **extra,
         )
