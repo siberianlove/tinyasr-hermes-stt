@@ -76,6 +76,13 @@ installer/install.sh --model en-ru-uk   # default
 installer/install.sh --model ja         # any pinned model from the table above
 ```
 
+Without `--model` the installer asks interactively when a terminal is
+available (Enter confirms the default or the already-installed model).
+`--yes` / `-Yes`, CI, and a missing terminal skip the prompt and keep the
+installed model, falling back to `en-ru-uk`. In the piped form (`curl | bash`)
+flags go after `bash -s --`; on Windows (`irm | iex`) set `$env:TINYASR_MODEL`
+instead.
+
 The installer refuses any model without a SHA-256 pin in `pins.txt`.
 
 Multiple models may coexist in `<data-root>/models/`. The plugin uses:

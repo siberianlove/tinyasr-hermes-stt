@@ -10,10 +10,14 @@
 #   bash install.sh [--model <name>] [--yes] [--no-config] [--no-plugin]
 #                   [--release-tag <tag>] [--dry-run]
 #
+# Model selection priority: --model > TINYASR_MODEL env > interactive prompt
+# (when a terminal is available) > already-installed model > built-in default.
+# --yes skips the interactive prompt.
+#
 # Environment overrides:
 #   TINYASR_HOME         install root (default: platform data dir)
 #   TINYASR_ASSET_BASE   native-asset base URL (default: GitHub Releases)
-#   TINYASR_MODEL        default model name (same as --model)
+#   TINYASR_MODEL        model name (same as --model; skips the prompt)
 #   HERMES_HOME          Hermes home (default: ~/.hermes)
 set -euo pipefail
 
@@ -22,22 +26,23 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 REPO_OWNER="siberianlove"
 REPO_NAME="tinyasr-hermes-stt"
-RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.0}"
+RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.1}"
 UPSTREAM_TINYASR_REV="525b2b7746dc7d08d89227741956cae111c31232"
 UPSTREAM_MODEL_BASE="https://raw.githubusercontent.com/dkaraush/tinyasr/${UPSTREAM_TINYASR_REV}/models"
 DEFAULT_MODEL="en-ru-uk"
 
 MODEL="$DEFAULT_MODEL"
+MODEL_EXPLICIT=0
 DO_CONFIG=1
 DO_PLUGIN=1
 ASSUME_YES=0
 DRY_RUN=0
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --model)       MODEL="$2"; shift 2 ;;
+    --model)       MODEL="$2"; MODEL_EXPLICIT=1; shift 2 ;;
     --yes|-y)      ASSUME_YES=1; shift ;;
     --no-config)   DO_CONFIG=0; shift ;;
     --no-plugin)   DO_PLUGIN=0; shift ;;
@@ -47,13 +52,87 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
-MODEL="${TINYASR_MODEL:-$MODEL}"
+if [[ $MODEL_EXPLICIT -eq 0 && -n "${TINYASR_MODEL:-}" ]]; then
+  MODEL="$TINYASR_MODEL"
+  MODEL_EXPLICIT=1
+fi
 
 ASSET_BASE="${TINYASR_ASSET_BASE:-https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$RELEASE_TAG}"
 
 log()  { printf '==> %s\n' "$*"; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 run()  { if [[ $DRY_RUN -eq 1 ]]; then log "DRY-RUN: $*"; else "$@"; fi; }
+
+fetch() { # fetch <url> <dest>
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 --connect-timeout 20 "$1" -o "$2"
+  else
+    wget -q "$1" -O "$2"
+  fi
+}
+
+# choose_model <installed-model-or-empty>
+# Prints the selected model name on stdout. The UI goes to /dev/tty so the
+# prompt also works when the script itself is piped on stdin (curl | bash).
+choose_model() {
+  local installed="${1:-}"
+  local default_model="${installed:-$DEFAULT_MODEL}"
+  local models=() name answer m
+  while IFS= read -r name; do
+    [[ -n "$name" ]] && models+=("$name")
+  done < <(sed -n 's/^[a-fA-F0-9]\{64\}  *\([^ ]*\)\.tzf\.gz$/\1/p' "$PINS_FILE" | sort)
+  local count=${#models[@]}
+  if ((count == 0)); then
+    echo "$default_model"
+    return 0
+  fi
+
+  local i c idx rows=$(( (count + 2) / 3 )) line cell
+  {
+    echo
+    echo "Available language models ($count):"
+    echo
+    for ((i = 0; i < rows; i++)); do
+      line="   "
+      for ((c = 0; c < 3; c++)); do
+        idx=$((c * rows + i))
+        if ((idx < count)); then
+          printf -v cell " %2d) %-18s" "$((idx + 1))" "${models[$idx]}"
+          line+="$cell"
+        fi
+      done
+      echo "${line%"${line##*[![:space:]]}"}"
+    done
+    echo
+    if [[ -n "$installed" ]]; then
+      echo "Currently installed: $installed"
+      echo "Enter a number or a model name. Enter = keep installed model."
+    else
+      echo "Currently installed: none"
+      echo "Enter a number or a model name. Enter = $DEFAULT_MODEL (default)."
+    fi
+  } > /dev/tty
+
+  while true; do
+    printf 'Select language model [%s]: ' "$default_model" > /dev/tty
+    IFS= read -r answer < /dev/tty || answer=""
+    if [[ -z "$answer" ]]; then
+      echo "$default_model"
+      return 0
+    fi
+    if [[ "$answer" =~ ^[0-9]+$ ]] && ((answer >= 1 && answer <= count)); then
+      echo "${models[$((answer - 1))]}"
+      return 0
+    fi
+    for m in "${models[@]}"; do
+      if [[ "$answer" == "$m" ]]; then
+        echo "$m"
+        return 0
+      fi
+    done
+    echo "Unknown model '$answer' — enter a number from 1-$count or a model name." > /dev/tty
+  done
+}
 
 # ---------------------------------------------------------------------------
 # 0. Platform detection -> Rust target triple + native file names
@@ -88,6 +167,46 @@ else
 fi
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 
+# ---------------------------------------------------------------------------
+# 1b. Pins + model selection
+# ---------------------------------------------------------------------------
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# pins.txt: use the local copy (clone/git flow) when available; when the
+# script is piped (curl | bash / bash <(curl ...)) there is no script root,
+# so fetch the pins from the release tag (small read-only metadata fetch,
+# also performed in dry-run so pin checks stay meaningful). The interactive
+# model list below is derived from the same file, so they cannot diverge.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+if [[ -n "${SCRIPT_DIR:-}" && -f "$SCRIPT_DIR/pins.txt" ]]; then
+  PINS_FILE="$SCRIPT_DIR/pins.txt"
+else
+  PINS_FILE="$TMP_DIR/pins.txt"
+  fetch "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$RELEASE_TAG/installer/pins.txt" "$PINS_FILE" \
+    || die "could not fetch pins.txt from the $RELEASE_TAG release"
+fi
+
+# Model selection priority: --model > TINYASR_MODEL > interactive prompt (TTY)
+# > already-installed model > built-in default. "Installed" mirrors the
+# plugin's own resolution: the default model file if present, else the first
+# *.tzf found (sorted).
+installed_model=""
+if [[ -f "$DATA_ROOT/models/$DEFAULT_MODEL.tzf" ]]; then
+  installed_model="$DEFAULT_MODEL"
+elif [[ -d "$DATA_ROOT/models" ]]; then
+  installed_model="$(find "$DATA_ROOT/models" -maxdepth 1 -name '*.tzf' -type f -exec basename {} .tzf \; 2>/dev/null | sort | head -1 || true)"
+fi
+
+if [[ $MODEL_EXPLICIT -eq 0 ]]; then
+  if [[ $ASSUME_YES -eq 0 ]] && (exec < /dev/tty) 2>/dev/null; then
+    MODEL="$(choose_model "$installed_model")"
+  else
+    MODEL="${installed_model:-$DEFAULT_MODEL}"
+    [[ -n "$installed_model" ]] && log "Keeping installed model: $MODEL (pass --model to change)"
+  fi
+fi
+
 log "Platform : $OS/$ARCH -> $TARGET"
 log "Data root: $DATA_ROOT"
 log "Model    : $MODEL"
@@ -100,14 +219,6 @@ fi
 # ---------------------------------------------------------------------------
 # 2. Native library + CLI from GitHub Releases (SHA256SUMS-verified)
 # ---------------------------------------------------------------------------
-fetch() { # fetch <url> <dest>
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 --connect-timeout 20 "$1" -o "$2"
-  else
-    wget -q "$1" -O "$2"
-  fi
-}
-
 sha256_of() { # sha256_of <file>
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print $1}'
@@ -125,9 +236,6 @@ verify_against_sums() { # verify_against_sums <file> <sums-file>
   [[ "$actual" == "$expected" ]] || die "SHA-256 mismatch for '$name': expected $expected, got $actual"
   log "SHA-256 OK: $name"
 }
-
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
 
 log "Downloading release checksums + assets ($TARGET)…"
 run fetch "$ASSET_BASE/SHA256SUMS" "$TMP_DIR/SHA256SUMS" \
@@ -149,21 +257,8 @@ if [[ $DRY_RUN -eq 0 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 3. Models from upstream tinyasr (SHA-256 pinned in installer/pins.txt)
+# 3. Models from upstream tinyasr (pins.txt resolved above, for model choice)
 # ---------------------------------------------------------------------------
-# pins.txt: use the local copy (clone/git flow) when available; when the
-# script is piped (curl | bash / bash <(curl ...)) there is no script root,
-# so fetch the pins from the release tag (small read-only metadata fetch,
-# also performed in dry-run so pin checks stay meaningful).
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
-if [[ -n "${SCRIPT_DIR:-}" && -f "$SCRIPT_DIR/pins.txt" ]]; then
-  PINS_FILE="$SCRIPT_DIR/pins.txt"
-else
-  PINS_FILE="$TMP_DIR/pins.txt"
-  fetch "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$RELEASE_TAG/installer/pins.txt" "$PINS_FILE" \
-    || die "could not fetch pins.txt from the $RELEASE_TAG release"
-fi
-
 pin_for() { awk -v n="$1" '$2==n {print $1; exit}' "$PINS_FILE"; }
 
 install_model() { # install_model <archive-name> <output-name>
@@ -261,5 +356,6 @@ cat <<EOF
 Done. Next steps:
   1. Restart the Hermes gateway so the plugin picks up the new config.
   2. Test dictation with the microphone button in Hermes Desktop.
-  3. Switch language model later: re-run with --model <name> (see MODELS.md).
+  3. Switch language model later: re-run the installer and pick a model,
+     or pass --model <name> (see MODELS.md).
 EOF

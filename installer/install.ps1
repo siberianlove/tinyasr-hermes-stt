@@ -8,31 +8,39 @@
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-Model <name>] [-Yes] [-NoConfig] [-NoPlugin] [-DryRun]
 #
+# Model selection priority: -Model > $env:TINYASR_MODEL > interactive prompt
+# (console available) > already-installed model > built-in default.
+# -Yes skips the interactive prompt.
+#
 # Environment overrides:
 #   $env:TINYASR_HOME        install root (default: %LOCALAPPDATA%\tinyasr-hermes-stt)
 #   $env:TINYASR_ASSET_BASE  native-asset base URL (default: GitHub Releases)
-#   $env:TINYASR_MODEL       default model name (same as -Model)
+#   $env:TINYASR_MODEL       model name (same as -Model; skips the prompt)
 #   $env:HERMES_HOME         Hermes home (default: ~\.hermes)
 
 [CmdletBinding()]
 param(
-    [string]$Model = "en-ru-uk",
+    [string]$Model = "",
     [switch]$Yes,
     [switch]$NoConfig,
     [switch]$NoPlugin,
     [switch]$DryRun
 )
 
+# -Model counts as explicit only when the user actually passed it; the empty
+# default means "not specified" and lets the resolution chain below run.
+$ModelExplicit = $PSBoundParameters.ContainsKey('Model')
+
 $ErrorActionPreference = "Stop"
 
 # --- Config -----------------------------------------------------------------
 $RepoOwner = "siberianlove"
 $RepoName  = "tinyasr-hermes-stt"
-$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.0" }
+$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.1" }
 $UpstreamRev = "525b2b7746dc7d08d89227741956cae111c31232"
 $UpstreamModelBase = "https://raw.githubusercontent.com/dkaraush/tinyasr/$UpstreamRev/models"
 
-if ($env:TINYASR_MODEL) { $Model = $env:TINYASR_MODEL }
+if (-not $ModelExplicit -and $env:TINYASR_MODEL) { $Model = $env:TINYASR_MODEL; $ModelExplicit = $true }
 $AssetBase = if ($env:TINYASR_ASSET_BASE) { $env:TINYASR_ASSET_BASE } else {
     "https://github.com/$RepoOwner/$RepoName/releases/download/$ReleaseTag"
 }
@@ -61,6 +69,93 @@ if ($env:TINYASR_HOME) {
 }
 $HermesHome = if ($env:HERMES_HOME) { $env:HERMES_HOME } else { Join-Path $HOME ".hermes" }
 
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("tinyasr-" + [System.Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
+
+# pins.txt: local copy when run from a clone; when piped (irm | iex) there
+# is no script root, so fetch the pins from the release tag (direct download,
+# also in DryRun, so pin checks stay meaningful). The interactive model list
+# below is derived from the same file, so they cannot diverge.
+$PinsFile = $null
+if ($PSScriptRoot) {
+    $localPins = Join-Path $PSScriptRoot "pins.txt"
+    if (Test-Path $localPins) { $PinsFile = $localPins }
+}
+if (-not $PinsFile) {
+    $PinsFile = Join-Path $Tmp "pins.txt"
+    try {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ReleaseTag/installer/pins.txt" -OutFile $PinsFile -UseBasicParsing
+    } catch { Die "could not fetch pins.txt from the $ReleaseTag release ($_)"; }
+}
+$pins = @{}
+Get-Content $PinsFile | ForEach-Object {
+    if ($_ -match '^([a-fA-F0-9]{64})\s+(\S+)$') { $pins[$Matches[2]] = $Matches[1] }
+}
+
+# --- Model selection -----------------------------------------------------------
+# Priority: -Model > $env:TINYASR_MODEL > interactive prompt (console) >
+# already-installed model > built-in default. "Installed" mirrors the plugin's
+# own resolution: the default model file if present, else the first *.tzf sorted.
+function Choose-Model {
+    param([string]$InstalledModel, [string]$DefaultModel, [hashtable]$Pins)
+    $models = @($Pins.Keys | Where-Object { $_ -like '*.tzf.gz' } | ForEach-Object { $_ -replace '\.tzf\.gz$', '' } | Sort-Object)
+    $default = if ($InstalledModel) { $InstalledModel } else { $DefaultModel }
+    if ($models.Count -eq 0) { return $default }
+
+    $rows = [Math]::Ceiling($models.Count / 3)
+    Write-Host ""
+    Write-Host "Available language models ($($models.Count)):"
+    Write-Host ""
+    for ($i = 0; $i -lt $rows; $i++) {
+        $line = "   "
+        for ($c = 0; $c -lt 3; $c++) {
+            $idx = $c * $rows + $i
+            if ($idx -lt $models.Count) { $line += (" {0,2}) {1,-18}" -f ($idx + 1), $models[$idx]) }
+        }
+        Write-Host $line.TrimEnd()
+    }
+    Write-Host ""
+    if ($InstalledModel) {
+        Write-Host "Currently installed: $InstalledModel"
+        Write-Host "Enter a number or a model name. Enter = keep installed model."
+    } else {
+        Write-Host "Currently installed: none"
+        Write-Host "Enter a number or a model name. Enter = $DefaultModel (default)."
+    }
+    while ($true) {
+        $answer = $null
+        try { $answer = Read-Host "Select language model [$default]" } catch { return $default }
+        if ([string]::IsNullOrWhiteSpace($answer)) { return $default }
+        $answer = $answer.Trim()
+        $n = 0
+        if ([int]::TryParse($answer, [ref]$n) -and $n -ge 1 -and $n -le $models.Count) { return $models[$n - 1] }
+        $match = $models | Where-Object { $_ -eq $answer }
+        if ($match) { return $match }
+        Write-Host "Unknown model '$answer' — enter a number from 1-$($models.Count) or a model name."
+    }
+}
+
+$DefaultModel = "en-ru-uk"
+$installedModel = ""
+$modelsDir = Join-Path $DataRoot "models"
+if (Test-Path (Join-Path $modelsDir "$DefaultModel.tzf")) {
+    $installedModel = $DefaultModel
+} elseif (Test-Path $modelsDir) {
+    $existing = @(Get-ChildItem $modelsDir -Filter *.tzf -File -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName } | Sort-Object)
+    if ($existing.Count -gt 0) { $installedModel = $existing[0] }
+}
+
+if (-not $ModelExplicit) {
+    if (-not $Yes -and [Environment]::UserInteractive) {
+        $Model = Choose-Model -InstalledModel $installedModel -DefaultModel $DefaultModel -Pins $pins
+    } elseif ($installedModel) {
+        $Model = $installedModel
+        Log "Keeping installed model: $Model (pass -Model to change)"
+    } else {
+        $Model = $DefaultModel
+    }
+}
+
 Log "Platform : Windows/$ARCH_ID -> $TARGET"
 Log "Data root: $DataRoot"
 Log "Model    : $Model"
@@ -71,9 +166,6 @@ if (-not $DryRun) {
     New-Item -ItemType Directory -Force -Path (Join-Path $DataRoot "lib")    | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $DataRoot "models") | Out-Null
 }
-
-$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("tinyasr-" + [System.Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
 
 function Fetch($url, $dest) {
     if ($DryRun) { return }
@@ -114,26 +206,7 @@ if (-not $DryRun) {
     Log "Installed tinyasr.dll + tinyasr-hermes-stt.exe"
 }
 
-# --- 3. Models (SHA-256 pinned in pins.txt) -----------------------------------
-# pins.txt: local copy when run from a clone; when piped (irm | iex) there
-# is no script root, so fetch the pins from the release tag (direct download,
-# also in DryRun, so pin checks stay meaningful).
-$PinsFile = $null
-if ($PSScriptRoot) {
-    $localPins = Join-Path $PSScriptRoot "pins.txt"
-    if (Test-Path $localPins) { $PinsFile = $localPins }
-}
-if (-not $PinsFile) {
-    $PinsFile = Join-Path $Tmp "pins.txt"
-    try {
-        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ReleaseTag/installer/pins.txt" -OutFile $PinsFile -UseBasicParsing
-    } catch { Die "could not fetch pins.txt from the $ReleaseTag release ($_)" }
-}
-$pins = @{}
-Get-Content $PinsFile | ForEach-Object {
-    if ($_ -match '^([a-fA-F0-9]{64})\s+(\S+)$') { $pins[$Matches[2]] = $Matches[1] }
-}
-
+# --- 3. Models (SHA-256 pinned in pins.txt — resolved above for model choice) --
 function Install-Model($archive, $outName) {
     $gz = Join-Path $Tmp $archive
     $out = Join-Path $DataRoot "models\$outName"
@@ -217,5 +290,6 @@ Write-Host @"
 Done. Next steps:
   1. Restart the Hermes gateway so the plugin picks up the new config.
   2. Test dictation with the microphone button in Hermes Desktop.
-  3. Switch language model later: re-run with -Model <name> (see MODELS.md).
+  3. Switch language model later: re-run the installer and pick a model,
+     or pass -Model <name> (see MODELS.md).
 "@

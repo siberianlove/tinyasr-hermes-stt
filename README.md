@@ -16,13 +16,13 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.0/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.0/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.ps1 | iex
 ```
 
 The installer downloads the prebuilt native library + CLI for your OS/arch
@@ -40,6 +40,44 @@ Options — env vars for the piped form, flags for the clone form:
 | Skip config changes | — | `--no-config` | config merged |
 | Skip plugin install | — | `--no-plugin` | plugin installed |
 | Preview only | — | `--dry-run` | — |
+
+### Choosing a language model
+
+Without an explicit model the installer asks interactively when a terminal is
+available — enter a number or a model name, Enter confirms the default:
+
+```text
+Available language models (33):
+
+    1) ar                12) hu-fi-et            23) ro-sq
+   ...
+Currently installed: none
+Enter a number or a model name. Enter = en-ru-uk (default).
+Select language model [en-ru-uk]:
+```
+
+In CI, or with `--yes` / `-Yes`, it keeps the already-installed model and
+falls back to `en-ru-uk` on a fresh install. The list is generated from
+`installer/pins.txt`, so it can never drift from the pinned models.
+
+To pick a model up front (skips the prompt):
+
+```bash
+# piped form — flags go after `bash -s --`
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.sh | bash -s -- --model ja
+
+# clone form
+bash installer/install.sh --model ja
+```
+
+```powershell
+# piped form — no flags through `irm | iex`; set the env var instead
+$env:TINYASR_MODEL = "ja"
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.ps1 | iex
+
+# clone form
+powershell -ExecutionPolicy Bypass -File installer\install.ps1 -Model ja
+```
 
 **From a clone** (e.g. to inspect before running):
 
@@ -124,5 +162,6 @@ universal and shared by all language models.
 
 ## Status
 
-**v1.0.0 — live.** Prebuilt binaries for 6 targets on
-[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.0).
+**v1.0.1 — live.** Interactive model selection at install time, streaming
+caption duplicate-fix; prebuilt binaries for 6 targets on
+[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.1).
