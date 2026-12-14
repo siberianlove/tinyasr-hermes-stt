@@ -11,9 +11,7 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 
 ## Install — one command
 
-**Prerequisites:** [Hermes Agent](https://hermes-agent.nousresearch.com)
->= 0.23.0, and [ffmpeg](https://ffmpeg.org) on PATH
-(`brew install ffmpeg` / `winget install ffmpeg` / `apt install ffmpeg`).
+**Prerequisites:** [Hermes Agent](https://hermes-agent.nousresearch.com) `>= 0.23.0`, and [ffmpeg](https://ffmpeg.org) on PATH (`brew install ffmpeg` / `winget install ffmpeg` / `apt install ffmpeg`).
 
 **macOS / Linux:**
 
@@ -89,7 +87,7 @@ universal and shared by all language models.
 
 | | |
 |---|---|
-| Hermes Agent | >= 0.23.0 |
+| Hermes Agent | `>= 0.23.0` |
 | OS/arch | macOS (arm64/x86_64), Linux (x86_64/arm64), Windows (x86_64/arm64) |
 | ffmpeg | any recent build, on PATH |
 | Python | stdlib only (ctypes); no pip dependencies |
