@@ -190,6 +190,13 @@ class TinyASRStreamSession(TranscriptionStreamSession):
                         if self._final_text and not self._final_text.endswith(" "):
                             self._final_text += " "
                         self._final_text += text + " "
+                # Committed words have left the in-flight buffer: the engine
+                # emits open='' right after a commit, but during silence no
+                # further partial follows. Without clearing _partial_text here,
+                # partial_transcript() would append the stale in-flight text
+                # again — duplicating the last sentence in the live caption
+                # until dictation stops (finalize() returns clean text).
+                self._partial_text = ""
             elif ev_type == "partial":
                 open_items = ev.get("open", [])
                 texts = [item.get("text", "") for item in open_items if item.get("text")]
