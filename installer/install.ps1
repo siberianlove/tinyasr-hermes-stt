@@ -6,41 +6,47 @@
 # configures Hermes (only stt.* keys touched).
 #
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Model <name>] [-Yes] [-NoConfig] [-NoPlugin] [-DryRun]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Model <name>] [-Language <code>] [-Yes] [-NoConfig] [-NoPlugin] [-DryRun]
 #
 # Model selection priority: -Model > $env:TINYASR_MODEL > interactive prompt
 # (console available) > already-installed model > built-in default.
 # -Yes skips the interactive prompt.
+# Language priority: -Language > $env:TINYASR_LANGUAGE > interactive prompt
+# (multi-language models only) > auto default. auto = detect per utterance.
 #
 # Environment overrides:
 #   $env:TINYASR_HOME        install root (default: %LOCALAPPDATA%\tinyasr-hermes-stt)
 #   $env:TINYASR_ASSET_BASE  native-asset base URL (default: GitHub Releases)
 #   $env:TINYASR_MODEL       model name (same as -Model; skips the prompt)
+#   $env:TINYASR_LANGUAGE    language code (same as -Language; skips the prompt)
 #   $env:HERMES_HOME         Hermes home (default: ~\.hermes)
 
 [CmdletBinding()]
 param(
     [string]$Model = "",
+    [string]$Language = "",
     [switch]$Yes,
     [switch]$NoConfig,
     [switch]$NoPlugin,
     [switch]$DryRun
 )
 
-# -Model counts as explicit only when the user actually passed it; the empty
-# default means "not specified" and lets the resolution chain below run.
+# -Model/-Language count as explicit only when the user actually passed them;
+# the empty defaults mean "not specified" and let the resolution chain below run.
 $ModelExplicit = $PSBoundParameters.ContainsKey('Model')
+$LanguageExplicit = $PSBoundParameters.ContainsKey('Language')
 
 $ErrorActionPreference = "Stop"
 
 # --- Config -----------------------------------------------------------------
 $RepoOwner = "siberianlove"
 $RepoName  = "tinyasr-hermes-stt"
-$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.1" }
+$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.2" }
 $UpstreamRev = "525b2b7746dc7d08d89227741956cae111c31232"
 $UpstreamModelBase = "https://raw.githubusercontent.com/dkaraush/tinyasr/$UpstreamRev/models"
 
 if (-not $ModelExplicit -and $env:TINYASR_MODEL) { $Model = $env:TINYASR_MODEL; $ModelExplicit = $true }
+if (-not $LanguageExplicit -and $env:TINYASR_LANGUAGE) { $Language = $env:TINYASR_LANGUAGE; $LanguageExplicit = $true }
 $AssetBase = if ($env:TINYASR_ASSET_BASE) { $env:TINYASR_ASSET_BASE } else {
     "https://github.com/$RepoOwner/$RepoName/releases/download/$ReleaseTag"
 }
@@ -135,6 +141,40 @@ function Choose-Model {
     }
 }
 
+# Get-ModelLanguages <model> — language codes a bundle covers. Bundle names
+# are dash-joined ISO codes (en-ru-uk -> en, ru, uk); the zh bundle's CLI
+# codes are zh-Hans / zh-Hant (bare zh is rejected by the engine).
+function Get-ModelLanguages($model) {
+    if ($model -eq "zh") { return @("zh-Hans", "zh-Hant") }
+    return @($model -split '-')
+}
+
+# Choose-Language <model> — prompts for the language; auto is the default.
+function Choose-Language {
+    param([string]$Model)
+    $langs = @(Get-ModelLanguages $Model)
+    Write-Host ""
+    Write-Host "Model '$Model' covers $($langs.Count + 1) language options:"
+    Write-Host "   1) auto  (detect per utterance — default)"
+    for ($i = 0; $i -lt $langs.Count; $i++) { Write-Host ("   {0}) {1}" -f ($i + 2), $langs[$i]) }
+    Write-Host ""
+    Write-Host "Enter a number or a language code. Enter = auto."
+    while ($true) {
+        $answer = $null
+        try { $answer = Read-Host "Select language [auto]" } catch { return "auto" }
+        if ([string]::IsNullOrWhiteSpace($answer)) { return "auto" }
+        $answer = $answer.Trim()
+        if ($answer -eq "auto") { return "auto" }
+        $n = 0
+        if ([int]::TryParse($answer, [ref]$n) -and $n -ge 1 -and $n -le $langs.Count + 1) {
+            if ($n -eq 1) { return "auto" }
+            return $langs[$n - 2]
+        }
+        if ($langs -contains $answer) { return $answer }
+        Write-Host "Unknown language '$answer' — enter a number from 1-$($langs.Count + 1) or a code."
+    }
+}
+
 $DefaultModel = "en-ru-uk"
 $installedModel = ""
 $modelsDir = Join-Path $DataRoot "models"
@@ -156,9 +196,28 @@ if (-not $ModelExplicit) {
     }
 }
 
+# Language selection priority: -Language > $env:TINYASR_LANGUAGE > interactive
+# prompt (multi-language models only) > auto. Explicit codes are validated
+# against the model's coverage.
+$DefaultLanguage = "auto"
+if (-not $LanguageExplicit) {
+    $modelLangs = @(Get-ModelLanguages $Model)
+    if (-not $Yes -and [Environment]::UserInteractive -and $modelLangs.Count -gt 1) {
+        $Language = Choose-Language -Model $Model
+    } else {
+        $Language = $DefaultLanguage
+    }
+}
+if ($Language -ne "auto") {
+    if (-not (@(Get-ModelLanguages $Model) -contains $Language)) {
+        Die "language '$Language' is not covered by model '$Model' (available: auto, $((Get-ModelLanguages $Model) -join ', '))"
+    }
+}
+
 Log "Platform : Windows/$ARCH_ID -> $TARGET"
 Log "Data root: $DataRoot"
 Log "Model    : $Model"
+Log "Language : $Language"
 Log "Assets   : $AssetBase"
 
 if (-not $DryRun) {
@@ -259,11 +318,11 @@ if (-not $NoConfig) {
         @("stt.enabled", "true", $false),
         @("stt.provider", "tinyasr-stream", $false),
         @("stt.streaming", "true", $false),
-        @("stt.language", "auto", $false),
+        @("stt.language", $Language, $false),
         @("stt.providers.tinyasr.type", "command", $true),
         @("stt.providers.tinyasr.command", $cmdTemplate, $true),
         @("stt.providers.tinyasr.format", "txt", $true),
-        @("stt.providers.tinyasr.language", "auto", $true),
+        @("stt.providers.tinyasr.language", $Language, $true),
         @("stt.providers.tinyasr.timeout", "300", $true),
         @("stt.providers.tinyasr.normalize", "false", $true)
     )
@@ -292,4 +351,5 @@ Done. Next steps:
   2. Test dictation with the microphone button in Hermes Desktop.
   3. Switch language model later: re-run the installer and pick a model,
      or pass -Model <name> (see MODELS.md).
+  4. Change language later: re-run and pick, or pass -Language <code>.
 "@

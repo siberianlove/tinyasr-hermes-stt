@@ -16,13 +16,13 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.ps1 | iex
 ```
 
 The installer downloads the prebuilt native library + CLI for your OS/arch
@@ -36,6 +36,7 @@ Options — env vars for the piped form, flags for the clone form:
 | | env | flag | default |
 |---|---|---|---|
 | Language model | `TINYASR_MODEL` | `--model` | `en-ru-uk` (see [MODELS.md](MODELS.md)) |
+| Language | `TINYASR_LANGUAGE` | `--language` | `auto` (detect per turn) |
 | Install root | `TINYASR_HOME` | — | platform data dir |
 | Skip config changes | — | `--no-config` | config merged |
 | Skip plugin install | — | `--no-plugin` | plugin installed |
@@ -64,7 +65,7 @@ To pick a model up front (skips the prompt):
 
 ```bash
 # piped form — flags go after `bash -s --`
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.sh | bash -s -- --model ja
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.sh | bash -s -- --model ja
 
 # clone form
 bash installer/install.sh --model ja
@@ -73,7 +74,7 @@ bash installer/install.sh --model ja
 ```powershell
 # piped form — no flags through `irm | iex`; set the env var instead
 $env:TINYASR_MODEL = "ja"
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.1/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.ps1 | iex
 
 # clone form
 powershell -ExecutionPolicy Bypass -File installer\install.ps1 -Model ja
@@ -90,6 +91,30 @@ bash installer/install.sh            # macOS / Linux
 git clone https://github.com/siberianlove/tinyasr-hermes-stt; cd tinyasr-hermes-stt
 powershell -ExecutionPolicy Bypass -File installer\install.ps1   # Windows
 ```
+
+### Choosing a language
+
+After the model, the installer asks for the language — but only when the
+chosen model covers more than one language (single-language models have
+nothing to choose and stay on `auto`):
+
+```text
+Model 'en-ru-uk' covers 4 language options:
+   1) auto  (detect per utterance — default)
+   2) en
+   3) ru
+   4) uk
+
+Enter a number or a language code. Enter = auto.
+Select language [auto]:
+```
+
+`auto` detects the language per turn and is the default everywhere. Pass a
+fixed code up front to skip the prompt (`--language ru` / `-Language ru` /
+`$env:TINYASR_LANGUAGE`); codes are validated against the model's coverage
+and the install fails loudly on a mismatch. The `zh` bundle speaks
+`zh-Hans` / `zh-Hant` (bare `zh` is rejected); note that `auto` with `zh`
+emits traditional characters — pin `zh-Hans` for simplified.
 
 ## Configuration
 
@@ -110,8 +135,10 @@ stt:
 ```
 
 `language: auto` uses all languages the model knows, detecting the language
-per turn. Note: auto mode with a multi-language model runs more decoder
-passes than a fixed language (slower, same accuracy).
+per turn. Measured on multi-language models: ~0.1–0.5 s extra per file
+transcription, and the first live caption ~2 s later; single-language
+models are essentially unaffected. With the `zh` bundle, auto emits
+traditional characters — pin `zh-Hans` for simplified output.
 
 ## Models
 
@@ -162,6 +189,7 @@ universal and shared by all language models.
 
 ## Status
 
-**v1.0.1 — live.** Interactive model selection at install time, streaming
-caption duplicate-fix; prebuilt binaries for 6 targets on
-[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.1).
+**v1.0.2 — live.** Language selection at install time (`auto` default,
+validated against the model); v1.0.1 added interactive model selection and
+the streaming caption duplicate-fix. Prebuilt binaries for 6 targets on
+[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.2).

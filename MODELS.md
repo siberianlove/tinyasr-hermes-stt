@@ -85,6 +85,13 @@ instead.
 
 The installer refuses any model without a SHA-256 pin in `pins.txt`.
 
+Language selection follows the model: multi-language bundles prompt for the
+language after the model (`--language` / `-Language` / `$env:TINYASR_LANGUAGE`,
+default `auto` = detect per turn); single-language bundles stay on `auto`.
+Codes are validated against the bundle's coverage — e.g. the `zh` bundle
+accepts `zh-Hans` / `zh-Hant`, not bare `zh`. See README → Choosing a
+language.
+
 Multiple models may coexist in `<data-root>/models/`. The plugin uses:
 1. `$TINYASR_ASR_MODEL` if set, else
 2. the default model file, else

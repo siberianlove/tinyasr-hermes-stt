@@ -7,17 +7,20 @@
 # configures Hermes (backing up config.yaml first; only stt.* keys touched).
 #
 # Usage:
-#   bash install.sh [--model <name>] [--yes] [--no-config] [--no-plugin]
-#                   [--release-tag <tag>] [--dry-run]
+#   bash install.sh [--model <name>] [--language <code>] [--yes] [--no-config]
+#                   [--no-plugin] [--release-tag <tag>] [--dry-run]
 #
 # Model selection priority: --model > TINYASR_MODEL env > interactive prompt
 # (when a terminal is available) > already-installed model > built-in default.
 # --yes skips the interactive prompt.
+# Language priority: --language > TINYASR_LANGUAGE env > interactive prompt
+# (multi-language models only) > auto default. auto = detect per utterance.
 #
 # Environment overrides:
 #   TINYASR_HOME         install root (default: platform data dir)
 #   TINYASR_ASSET_BASE   native-asset base URL (default: GitHub Releases)
 #   TINYASR_MODEL        model name (same as --model; skips the prompt)
+#   TINYASR_LANGUAGE     language code (same as --language; skips the prompt)
 #   HERMES_HOME          Hermes home (default: ~/.hermes)
 set -euo pipefail
 
@@ -26,23 +29,27 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 REPO_OWNER="siberianlove"
 REPO_NAME="tinyasr-hermes-stt"
-RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.1}"
+RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.2}"
 UPSTREAM_TINYASR_REV="525b2b7746dc7d08d89227741956cae111c31232"
 UPSTREAM_MODEL_BASE="https://raw.githubusercontent.com/dkaraush/tinyasr/${UPSTREAM_TINYASR_REV}/models"
 DEFAULT_MODEL="en-ru-uk"
+DEFAULT_LANGUAGE="auto"
 
 MODEL="$DEFAULT_MODEL"
 MODEL_EXPLICIT=0
+LANGUAGE="$DEFAULT_LANGUAGE"
+LANGUAGE_EXPLICIT=0
 DO_CONFIG=1
 DO_PLUGIN=1
 ASSUME_YES=0
 DRY_RUN=0
 
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --model)       MODEL="$2"; MODEL_EXPLICIT=1; shift 2 ;;
+    --language)    LANGUAGE="$2"; LANGUAGE_EXPLICIT=1; shift 2 ;;
     --yes|-y)      ASSUME_YES=1; shift ;;
     --no-config)   DO_CONFIG=0; shift ;;
     --no-plugin)   DO_PLUGIN=0; shift ;;
@@ -55,6 +62,10 @@ done
 if [[ $MODEL_EXPLICIT -eq 0 && -n "${TINYASR_MODEL:-}" ]]; then
   MODEL="$TINYASR_MODEL"
   MODEL_EXPLICIT=1
+fi
+if [[ $LANGUAGE_EXPLICIT -eq 0 && -n "${TINYASR_LANGUAGE:-}" ]]; then
+  LANGUAGE="$TINYASR_LANGUAGE"
+  LANGUAGE_EXPLICIT=1
 fi
 
 ASSET_BASE="${TINYASR_ASSET_BASE:-https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$RELEASE_TAG}"
@@ -134,6 +145,66 @@ choose_model() {
   done
 }
 
+# model_languages <model>
+# Prints the language codes a model bundle covers, space-separated. Bundle
+# names are dash-joined ISO codes (en-ru-uk -> en ru uk); the zh bundle's
+# CLI codes are zh-Hans / zh-Hant (bare zh is rejected by the engine).
+model_languages() {
+  local m="$1"
+  if [[ "$m" == "zh" ]]; then
+    echo "zh-Hans zh-Hant"
+  else
+    echo "$m" | tr '-' ' '
+  fi
+}
+
+# choose_language <model>
+# Prints the selected language code on stdout; auto is the default (Enter).
+# The UI goes to /dev/tty so it also works when the script is piped.
+choose_language() {
+  local model="$1"
+  local langs=() l answer i
+  for l in $(model_languages "$model"); do langs+=("$l"); done
+  local count=${#langs[@]}
+  {
+    echo
+    echo "Model '$model' covers $((count + 1)) language options:"
+    echo "   1) auto  (detect per utterance — default)"
+    for i in "${!langs[@]}"; do
+      echo "   $((i + 2))) ${langs[$i]}"
+    done
+    echo
+    echo "Enter a number or a language code. Enter = auto."
+  } > /dev/tty
+  while true; do
+    printf 'Select language [auto]: ' > /dev/tty
+    IFS= read -r answer < /dev/tty || answer=""
+    if [[ -z "$answer" ]]; then
+      echo "auto"
+      return 0
+    fi
+    if [[ "$answer" == "auto" ]]; then
+      echo "auto"
+      return 0
+    fi
+    if [[ "$answer" =~ ^[0-9]+$ ]] && ((answer >= 1 && answer <= count + 1)); then
+      if ((answer == 1)); then
+        echo "auto"
+      else
+        echo "${langs[$((answer - 2))]}"
+      fi
+      return 0
+    fi
+    for l in "${langs[@]}"; do
+      if [[ "$answer" == "$l" ]]; then
+        echo "$answer"
+        return 0
+      fi
+    done
+    echo "Unknown language '$answer' — enter a number from 1-$((count + 1)) or a code." > /dev/tty
+  done
+}
+
 # ---------------------------------------------------------------------------
 # 0. Platform detection -> Rust target triple + native file names
 # ---------------------------------------------------------------------------
@@ -207,9 +278,30 @@ if [[ $MODEL_EXPLICIT -eq 0 ]]; then
   fi
 fi
 
+# Language selection priority: --language > TINYASR_LANGUAGE > interactive
+# prompt (only for multi-language models) > auto. Explicit codes are
+# validated against the model's coverage.
+if [[ $LANGUAGE_EXPLICIT -eq 0 ]]; then
+  lang_count=0
+  for l in $(model_languages "$MODEL"); do lang_count=$((lang_count + 1)); done
+  if (( lang_count > 1 )) && [[ $ASSUME_YES -eq 0 ]] && (exec < /dev/tty) 2>/dev/null; then
+    LANGUAGE="$(choose_language "$MODEL")"
+  fi
+fi
+if [[ "$LANGUAGE" != "auto" ]]; then
+  lang_ok=0
+  for l in $(model_languages "$MODEL"); do
+    [[ "$LANGUAGE" == "$l" ]] && lang_ok=1
+  done
+  if (( lang_ok == 0 )); then
+    die "language '$LANGUAGE' is not covered by model '$MODEL' (available: auto, $(model_languages "$MODEL" | sed 's/ /, /g'))"
+  fi
+fi
+
 log "Platform : $OS/$ARCH -> $TARGET"
 log "Data root: $DATA_ROOT"
 log "Model    : $MODEL"
+log "Language : $LANGUAGE"
 log "Assets   : $ASSET_BASE"
 
 if [[ $DRY_RUN -eq 0 ]]; then
@@ -295,7 +387,7 @@ fi
 # ---------------------------------------------------------------------------
 if [[ $DO_PLUGIN -eq 1 ]]; then
   if command -v hermes >/dev/null 2>&1; then
-    log "Installing plugin $REPO_OWNER/$REPO_NAME…"
+    log "Installing plugin ${REPO_OWNER}/${REPO_NAME}…"
     run hermes plugins install "$REPO_OWNER/$REPO_NAME" \
       || log "WARNING: plugin install failed (already installed?) — continuing"
   else
@@ -328,13 +420,13 @@ if [[ $DO_CONFIG -eq 1 ]]; then
   set_cfg stt.enabled true
   set_cfg stt.provider tinyasr-stream
   set_cfg stt.streaming true
-  set_cfg stt.language auto
+  set_cfg stt.language "$LANGUAGE"
   # stt.providers.* is a dynamic registry the config validator doesn't know:
   # --force writes the canonical path the runtime reads (speech/transcription/command.py).
   set_cfg stt.providers.tinyasr.type command --force
   set_cfg stt.providers.tinyasr.command "$CMD_TEMPLATE" --force
   set_cfg stt.providers.tinyasr.format txt --force
-  set_cfg stt.providers.tinyasr.language auto --force
+  set_cfg stt.providers.tinyasr.language "$LANGUAGE" --force
   set_cfg stt.providers.tinyasr.timeout 300 --force
   set_cfg stt.providers.tinyasr.normalize false --force
 fi
@@ -358,4 +450,5 @@ Done. Next steps:
   2. Test dictation with the microphone button in Hermes Desktop.
   3. Switch language model later: re-run the installer and pick a model,
      or pass --model <name> (see MODELS.md).
+  4. Change language later: re-run and pick, or pass --language <code>.
 EOF
