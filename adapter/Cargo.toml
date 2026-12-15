@@ -13,7 +13,7 @@ path = "src/main.rs"
 # The CLI uses the rlib API only; the cdylib (for the Python bridge) is
 # built separately in CI by applying patches/tinyasr-cdylib.patch.
 [dependencies]
-tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "525b2b7746dc7d08d89227741956cae111c31232" }
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "169abbc3984a909935e89b4b538fa70844863233" }
 
 [profile.release]
 lto = true

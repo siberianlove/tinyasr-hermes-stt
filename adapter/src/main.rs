@@ -12,8 +12,9 @@ const VAD_MODEL: &str = "silero_vad.onnx";
 
 fn eprintln_args() -> ! {
     eprintln!("Usage:");
-    eprintln!("  tinyasr-hermes-stt transcribe --input <audio> --output <text> [--language <code|auto>]");
-    eprintln!("    --language: language code to fix, or 'auto' (default) for automatic");
+    eprintln!("  tinyasr-hermes-stt transcribe --input <audio> --output <text> [--language <code|code,code|auto>]");
+    eprintln!("    --language: language code(s) to fix — comma-separated for a");
+    eprintln!("                subset (e.g. en,ru) — or 'auto' (default) for automatic");
     eprintln!("                detection across all model languages.");
     eprintln!("    Optional: --asr-model <path> --vad-model <path> --ffmpeg <path>");
     eprintln!("  tinyasr-hermes-stt check [--asr-model <path> --vad-model <path>]");
@@ -207,17 +208,32 @@ fn run_transcribe(
         .map_err(|e| format!("failed to load models: {}", e))?;
 
         // "auto" (or empty) = all model languages, per-turn detection.
+        // Comma-separated codes pin a subset, e.g. "en,ru" — each code is
+        // validated against the model's languages.
         let auto = language.eq_ignore_ascii_case("auto") || language.is_empty();
-        if !auto {
+        let langs: Vec<&str> = if auto {
+            Vec::new()
+        } else {
             let supported = models.langs();
-            if !supported.iter().any(|c| c.eq_ignore_ascii_case(language)) {
-                return Err(format!(
-                    "unsupported language '{}', supported: {:?} (or use --language auto)",
-                    language, supported
-                ));
+            let mut picked: Vec<&str> = Vec::new();
+            for code in language.split(',') {
+                let code = code.trim();
+                if code.is_empty() {
+                    continue;
+                }
+                if !supported.iter().any(|c| c.eq_ignore_ascii_case(code)) {
+                    return Err(format!(
+                        "unsupported language '{}', supported: {:?} (or use --language auto)",
+                        code, supported
+                    ));
+                }
+                picked.push(code);
             }
-        }
-        let langs: Vec<&str> = if auto { Vec::new() } else { vec![language] };
+            if picked.is_empty() {
+                return Err(format!("no language codes in '{}'", language));
+            }
+            picked
+        };
 
         let mut transcription = Transcription::new(&models, f32_slice, &langs, 4);
 

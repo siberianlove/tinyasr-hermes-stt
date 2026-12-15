@@ -12,7 +12,8 @@
 # (console available) > already-installed model > built-in default.
 # -Yes skips the interactive prompt.
 # Language priority: -Language > $env:TINYASR_LANGUAGE > interactive prompt
-# (multi-language models only) > auto default. auto = detect per utterance.
+# (multi-language models only) > auto default. auto = detect per utterance;
+# -Language also accepts a comma-separated subset (e.g. en,de).
 #
 # Environment overrides:
 #   $env:TINYASR_HOME        install root (default: %LOCALAPPDATA%\tinyasr-hermes-stt)
@@ -41,8 +42,8 @@ $ErrorActionPreference = "Stop"
 # --- Config -----------------------------------------------------------------
 $RepoOwner = "siberianlove"
 $RepoName  = "tinyasr-hermes-stt"
-$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.2" }
-$UpstreamRev = "525b2b7746dc7d08d89227741956cae111c31232"
+$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.3" }
+$UpstreamRev = "169abbc3984a909935e89b4b538fa70844863233"
 $UpstreamModelBase = "https://raw.githubusercontent.com/dkaraush/tinyasr/$UpstreamRev/models"
 
 if (-not $ModelExplicit -and $env:TINYASR_MODEL) { $Model = $env:TINYASR_MODEL; $ModelExplicit = $true }
@@ -209,9 +210,18 @@ if (-not $LanguageExplicit) {
     }
 }
 if ($Language -ne "auto") {
-    if (-not (@(Get-ModelLanguages $Model) -contains $Language)) {
-        Die "language '$Language' is not covered by model '$Model' (available: auto, $((Get-ModelLanguages $Model) -join ', '))"
+    # Comma-separated subset (e.g. en,de): validate + normalize each code
+    # against the model's coverage.
+    $cleaned = @()
+    foreach ($code in ($Language -split ',')) {
+        $code = $code.Trim()
+        if (-not $code) { continue }
+        if (-not (@(Get-ModelLanguages $Model) -contains $code)) {
+            Die "language '$code' is not covered by model '$Model' (available: auto, $((Get-ModelLanguages $Model) -join ', '))"
+        }
+        $cleaned += $code
     }
+    $Language = if ($cleaned.Count) { $cleaned -join ',' } else { "auto" }
 }
 
 Log "Platform : Windows/$ARCH_ID -> $TARGET"

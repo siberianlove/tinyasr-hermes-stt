@@ -14,7 +14,8 @@
 # (when a terminal is available) > already-installed model > built-in default.
 # --yes skips the interactive prompt.
 # Language priority: --language > TINYASR_LANGUAGE env > interactive prompt
-# (multi-language models only) > auto default. auto = detect per utterance.
+# (multi-language models only) > auto default. auto = detect per utterance;
+# --language also accepts a comma-separated subset (e.g. en,de).
 #
 # Environment overrides:
 #   TINYASR_HOME         install root (default: platform data dir)
@@ -29,8 +30,8 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 REPO_OWNER="siberianlove"
 REPO_NAME="tinyasr-hermes-stt"
-RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.2}"
-UPSTREAM_TINYASR_REV="525b2b7746dc7d08d89227741956cae111c31232"
+RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.3}"
+UPSTREAM_TINYASR_REV="169abbc3984a909935e89b4b538fa70844863233"
 UPSTREAM_MODEL_BASE="https://raw.githubusercontent.com/dkaraush/tinyasr/${UPSTREAM_TINYASR_REV}/models"
 DEFAULT_MODEL="en-ru-uk"
 DEFAULT_LANGUAGE="auto"
@@ -289,13 +290,23 @@ if [[ $LANGUAGE_EXPLICIT -eq 0 ]]; then
   fi
 fi
 if [[ "$LANGUAGE" != "auto" ]]; then
-  lang_ok=0
-  for l in $(model_languages "$MODEL"); do
-    [[ "$LANGUAGE" == "$l" ]] && lang_ok=1
+  # Comma-separated subset (e.g. en,de): validate + normalize each code
+  # against the model's coverage.
+  cleaned=""
+  IFS=',' read -ra lang_codes <<< "$LANGUAGE"
+  for code in "${lang_codes[@]}"; do
+    code="${code// /}"
+    [[ -z "$code" ]] && continue
+    lang_ok=0
+    for l in $(model_languages "$MODEL"); do
+      [[ "$code" == "$l" ]] && lang_ok=1
+    done
+    if (( lang_ok == 0 )); then
+      die "language '$code' is not covered by model '$MODEL' (available: auto, $(model_languages "$MODEL" | sed 's/ /, /g'))"
+    fi
+    cleaned="${cleaned:+$cleaned,}$code"
   done
-  if (( lang_ok == 0 )); then
-    die "language '$LANGUAGE' is not covered by model '$MODEL' (available: auto, $(model_languages "$MODEL" | sed 's/ /, /g'))"
-  fi
+  LANGUAGE="${cleaned:-auto}"
 fi
 
 log "Platform : $OS/$ARCH -> $TARGET"

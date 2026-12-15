@@ -36,7 +36,7 @@ Options — env vars for the piped form, flags for the clone form:
 | | env | flag | default |
 |---|---|---|---|
 | Language model | `TINYASR_MODEL` | `--model` | `en-ru-uk` (see [MODELS.md](MODELS.md)) |
-| Language | `TINYASR_LANGUAGE` | `--language` | `auto` (detect per turn) |
+| Language | `TINYASR_LANGUAGE` | `--language` (code or `code,code` subset) | `auto` (detect per turn) |
 | Install root | `TINYASR_HOME` | — | platform data dir |
 | Skip config changes | — | `--no-config` | config merged |
 | Skip plugin install | — | `--no-plugin` | plugin installed |
@@ -48,9 +48,9 @@ Without an explicit model the installer asks interactively when a terminal is
 available — enter a number or a model name, Enter confirms the default:
 
 ```text
-Available language models (33):
+Available language models (38):
 
-    1) ar                12) hu-fi-et            23) ro-sq
+     1) am                 14) he                 27) pl-cs-sk
    ...
 Currently installed: none
 Enter a number or a model name. Enter = en-ru-uk (default).
@@ -116,6 +116,12 @@ and the install fails loudly on a mismatch. The `zh` bundle speaks
 `zh-Hans` / `zh-Hant` (bare `zh` is rejected); note that `auto` with `zh`
 emits traditional characters — pin `zh-Hans` for simplified.
 
+`--language` also accepts a comma-separated subset — e.g. `--language en,de`
+restricts recognition to those languages, with per-turn detection inside the
+subset. **Caution:** restricting the language set can degrade recognition of
+speech outside the subset; `auto` is the safer default unless you are certain
+which subset of the model's languages you will use.
+
 ## Configuration
 
 The installer writes (only these keys):
@@ -125,7 +131,7 @@ stt:
   enabled: true
   provider: tinyasr-stream
   streaming: true
-  language: auto        # or a fixed code: ru, en, uk, ...
+  language: auto        # or a fixed code / comma-separated subset: ru, en, uk, en,de, ...
   providers:
     tinyasr:
       type: command
@@ -189,7 +195,7 @@ universal and shared by all language models.
 
 ## Status
 
-**v1.0.2 — live.** Language selection at install time (`auto` default,
-validated against the model); v1.0.1 added interactive model selection and
-the streaming caption duplicate-fix. Prebuilt binaries for 6 targets on
-[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.2).
+**v1.0.3 — live.** Comma-separated language subsets (`--language en,de`);
+model catalog updated to 38 models (upstream rev `169abbc3`); v1.0.2 added
+install-time language selection. Prebuilt binaries for 6 targets on
+[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.3).

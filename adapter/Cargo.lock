@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
-source = "git+https://github.com/dkaraush/tinyasr?rev=525b2b7746dc7d08d89227741956cae111c31232#525b2b7746dc7d08d89227741956cae111c31232"
+source = "git+https://github.com/dkaraush/tinyasr?rev=169abbc3984a909935e89b4b538fa70844863233#169abbc3984a909935e89b4b538fa70844863233"
 
 [[package]]
 name = "tinyasr-hermes-stt"

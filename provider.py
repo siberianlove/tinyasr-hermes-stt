@@ -52,12 +52,18 @@ _STREAM_BEAM = 4
 def _resolve_language(language: Optional[str]) -> tuple[str, Optional[str]]:
     """Map a language hint to (langs, start_lang) for the C session API.
 
-    Explicit code -> pinned to that language. ``auto``/empty/None ->
-    all model languages enabled with per-turn detection (the C API
-    treats an empty ``langs`` list as "every language the model knows").
+    Explicit single code -> pinned to that language. Comma-separated
+    codes (e.g. ``en,ru``) -> pinned to that subset with per-turn
+    detection inside it (no initial hint). ``auto``/empty/None -> all
+    model languages enabled with per-turn detection (the C API treats
+    an empty ``langs`` list as "every language the model knows").
     """
     if language and language.lower() not in _AUTO_LANGUAGES:
-        return language, language
+        parts = [p.strip() for p in language.split(",") if p.strip()]
+        if len(parts) > 1:
+            return ",".join(parts), None
+        if parts:
+            return parts[0], parts[0]
     return "", None
 
 
