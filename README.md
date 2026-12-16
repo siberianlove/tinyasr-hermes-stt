@@ -16,13 +16,13 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.ps1 | iex
 ```
 
 The installer downloads the prebuilt native library + CLI for your OS/arch
@@ -65,7 +65,7 @@ To pick a model up front (skips the prompt):
 
 ```bash
 # piped form — flags go after `bash -s --`
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.sh | bash -s -- --model ja
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.sh | bash -s -- --model ja
 
 # clone form
 bash installer/install.sh --model ja
@@ -74,7 +74,7 @@ bash installer/install.sh --model ja
 ```powershell
 # piped form — no flags through `irm | iex`; set the env var instead
 $env:TINYASR_MODEL = "ja"
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.2/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.ps1 | iex
 
 # clone form
 powershell -ExecutionPolicy Bypass -File installer\install.ps1 -Model ja
@@ -185,6 +185,17 @@ universal and shared by all language models.
 - **Shell**: the CLI spawns `ffmpeg` as a subprocess; the installer runs
   `hermes plugins install` and `hermes config set`.
 - **Background processes**: none.
+- **Binary digests**: the native lib + CLI are verified against the
+  SHA256SUMS published with the same GitHub release — those digests are not
+  independently pinned in this repository. Model archives ARE pinned in
+  [installer/pins.txt](installer/pins.txt) (reviewed source). Release assets
+  carry SLSA provenance attestations (Rekor-tlogged); verify any asset with
+  `gh attestation verify <file> --repo siberianlove/tinyasr-hermes-stt`.
+- **Plugin install pinning**: the installer resolves the release tag to its
+  commit SHA and installs the plugin with `hermes plugins install --ref`, so
+  the plugin comes from the tagged revision, not the default branch. If the
+  revision cannot be resolved, the plugin install is skipped — it never
+  installs from an unpinned revision.
 
 ## License
 
@@ -195,7 +206,10 @@ universal and shared by all language models.
 
 ## Status
 
-**v1.0.3 — live.** Comma-separated language subsets (`--language en,de`);
-model catalog updated to 38 models (upstream rev `169abbc3`); v1.0.2 added
-install-time language selection. Prebuilt binaries for 6 targets on
-[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.3).
+**v1.0.4 — live.** Installer trust-model disclosures: binary digests are
+release-verified (SLSA attestations available), model digests pinned in
+`pins.txt`, and the plugin install is pinned to the tagged revision
+(`hermes plugins install --ref`). Comma-separated language subsets and the
+38-model catalog (upstream rev `169abbc3`) from v1.0.3. Prebuilt binaries
+for 6 targets on
+[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.4).

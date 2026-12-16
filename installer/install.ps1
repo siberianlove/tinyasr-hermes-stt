@@ -42,7 +42,7 @@ $ErrorActionPreference = "Stop"
 # --- Config -----------------------------------------------------------------
 $RepoOwner = "siberianlove"
 $RepoName  = "tinyasr-hermes-stt"
-$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.3" }
+$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.4" }
 $UpstreamRev = "169abbc3984a909935e89b4b538fa70844863233"
 $UpstreamModelBase = "https://raw.githubusercontent.com/dkaraush/tinyasr/$UpstreamRev/models"
 
@@ -252,6 +252,11 @@ function Verify-File($file, $expected) {
 
 # --- 2. Native library + CLI --------------------------------------------------
 Log "Downloading release assets ($TARGET)…"
+# Trust model (disclosure): the native lib + CLI are verified against the
+# SHA256SUMS published with the same GitHub release — those digests are not
+# independently pinned in this repository. Model archives ARE pinned in
+# installer/pins.txt (reviewed source). Release assets carry SLSA provenance
+# attestations (Rekor-tlogged); see README → Disclosure for verification.
 Fetch "$AssetBase/SHA256SUMS" (Join-Path $Tmp "SHA256SUMS")
 $sums = @{}
 if (-not $DryRun) {
@@ -306,8 +311,26 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
 # --- 5. Plugin install -----------------------------------------------------------
 if (-not $NoPlugin) {
     if (Get-Command hermes -ErrorAction SilentlyContinue) {
-        Log "Installing plugin $RepoOwner/$RepoName…"
-        Run { hermes plugins install "$RepoOwner/$RepoName" } "hermes plugins install $RepoOwner/$RepoName"
+        # Resolve the release tag to an immutable commit SHA so the plugin is
+        # installed from that exact revision, not the default branch. The
+        # commits endpoint dereferences any ref (lightweight or annotated tag).
+        $pluginRef = $null
+        for ($attempt = 1; $attempt -le 3 -and -not $pluginRef; $attempt++) {
+            try {
+                $commits = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoOwner/$RepoName/commits/${ReleaseTag}?per_page=1" -UseBasicParsing
+                $pluginRef = $commits[0].sha
+            } catch {
+                if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+            }
+        }
+        if ($pluginRef) {
+            Log "Installing plugin $RepoOwner/$RepoName at $($pluginRef.Substring(0,12)) (tag $ReleaseTag)…"
+            Run { hermes plugins install "$RepoOwner/$RepoName" --ref $pluginRef } "hermes plugins install $RepoOwner/$RepoName --ref $pluginRef"
+        } else {
+            Log "WARNING: could not resolve tag $ReleaseTag to a commit SHA — plugin NOT installed."
+            Log "WARNING: the installer never installs the plugin from an unpinned revision."
+            Log "WARNING: install it manually: hermes plugins install $RepoOwner/$RepoName --ref <commit-sha-of-$ReleaseTag>"
+        }
     } else {
         Log "WARNING: 'hermes' CLI not found — install the plugin manually later."
     }

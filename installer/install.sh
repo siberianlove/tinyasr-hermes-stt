@@ -30,7 +30,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 REPO_OWNER="siberianlove"
 REPO_NAME="tinyasr-hermes-stt"
-RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.3}"
+RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.4}"
 UPSTREAM_TINYASR_REV="169abbc3984a909935e89b4b538fa70844863233"
 UPSTREAM_MODEL_BASE="https://raw.githubusercontent.com/dkaraush/tinyasr/${UPSTREAM_TINYASR_REV}/models"
 DEFAULT_MODEL="en-ru-uk"
@@ -341,6 +341,11 @@ verify_against_sums() { # verify_against_sums <file> <sums-file>
 }
 
 log "Downloading release checksums + assets ($TARGET)…"
+# Trust model (disclosure): the native lib + CLI are verified against the
+# SHA256SUMS published with the same GitHub release — those digests are NOT
+# independently pinned in this repository. Model archives ARE pinned in
+# installer/pins.txt (reviewed source). Release assets carry SLSA provenance
+# attestations (Rekor-tlogged); see README → Disclosure for verification.
 run fetch "$ASSET_BASE/SHA256SUMS" "$TMP_DIR/SHA256SUMS" \
   || die "could not fetch $ASSET_BASE/SHA256SUMS — does release $RELEASE_TAG exist with assets?"
 
@@ -396,14 +401,38 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Plugin install (idempotent)
 # ---------------------------------------------------------------------------
+# Resolve a release tag to the immutable commit SHA it points at, so the
+# plugin is installed from that exact revision rather than the repo's
+# default branch. The commits endpoint dereferences any ref (lightweight or
+# annotated tag). Prints the commit SHA, or nothing if it cannot be resolved.
+resolve_tag_sha() {
+  local tag="$1" json
+  json=$(curl -fsSL --connect-timeout 20 \
+    "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits/${tag}?per_page=1" 2>/dev/null) || return 0
+  printf '%s' "$json" | tr -d '\n ' | tr ',' '\n' | grep -m1 '"sha":"[0-9a-f]\{40\}"' | grep -o '[0-9a-f]\{40\}'
+}
+
 if [[ $DO_PLUGIN -eq 1 ]]; then
   if command -v hermes >/dev/null 2>&1; then
-    log "Installing plugin ${REPO_OWNER}/${REPO_NAME}…"
-    run hermes plugins install "$REPO_OWNER/$REPO_NAME" \
-      || log "WARNING: plugin install failed (already installed?) — continuing"
+    plugin_ref=""
+    for attempt in 1 2 3; do
+      plugin_ref=$(resolve_tag_sha "$RELEASE_TAG")
+      [[ -n $plugin_ref ]] && break
+      [[ $attempt -lt 3 ]] && sleep 2
+    done
+    if [[ -n $plugin_ref ]]; then
+      log "Installing plugin ${REPO_OWNER}/${REPO_NAME} at ${plugin_ref:0:12} (tag ${RELEASE_TAG})…"
+      run hermes plugins install "$REPO_OWNER/$REPO_NAME" --ref "$plugin_ref" \
+        || log "WARNING: plugin install failed (already installed?) — continuing"
+    else
+      log "WARNING: could not resolve tag ${RELEASE_TAG} to a commit SHA — plugin NOT installed."
+      log "WARNING: the installer never installs the plugin from an unpinned revision."
+      log "WARNING: install it manually once the network is available:"
+      log "         hermes plugins install ${REPO_OWNER}/${REPO_NAME} --ref <commit-sha-of-${RELEASE_TAG}>"
+    fi
   else
     log "WARNING: 'hermes' CLI not found — install the plugin manually after Hermes is set up:"
-    log "         hermes plugins install $REPO_OWNER/$REPO_NAME"
+    log "         hermes plugins install $REPO_OWNER/$REPO_NAME --ref <commit-sha>"
   fi
 fi
 

@@ -1,6 +1,6 @@
 name: tinyasr-stream
 description: "Local offline speech-to-text (TinyASR): live streaming dictation and file transcription with automatic language detection"
-version: "1.0.3"
+version: "1.0.4"
 kind: standalone
 requires_hermes: ">=0.23.0"
 license: MIT
