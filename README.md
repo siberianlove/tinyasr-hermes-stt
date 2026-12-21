@@ -16,13 +16,13 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.ps1 | iex
 ```
 
 The installer downloads the prebuilt native library + CLI for your OS/arch
@@ -41,6 +41,11 @@ Options — env vars for the piped form, flags for the clone form:
 | Skip config changes | — | `--no-config` | config merged |
 | Skip plugin install | — | `--no-plugin` | plugin installed |
 | Preview only | — | `--dry-run` | — |
+
+If you installed the plugin from the Hermes catalog
+(`hermes plugins install tinyasr-stream`), run the installer with
+`--no-plugin` (Windows: `-NoPlugin`): it then (re)provisions binaries,
+models and config, and leaves the catalog-managed plugin copy in place.
 
 ### Choosing a language model
 
@@ -65,7 +70,7 @@ To pick a model up front (skips the prompt):
 
 ```bash
 # piped form — flags go after `bash -s --`
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.sh | bash -s -- --model ja
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.sh | bash -s -- --model ja
 
 # clone form
 bash installer/install.sh --model ja
@@ -74,7 +79,7 @@ bash installer/install.sh --model ja
 ```powershell
 # piped form — no flags through `irm | iex`; set the env var instead
 $env:TINYASR_MODEL = "ja"
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.4/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.ps1 | iex
 
 # clone form
 powershell -ExecutionPolicy Bypass -File installer\install.ps1 -Model ja
@@ -184,6 +189,11 @@ universal and shared by all language models.
   files (upstream tinyasr), both SHA-256 verified. Runtime is fully offline.
 - **Shell**: the CLI spawns `ffmpeg` as a subprocess; the installer runs
   `hermes plugins install` and `hermes config set`.
+- **Subprocess environment**: the transcription CLI is launched with an
+  explicit minimal environment (system paths, temp location, locale) — it
+  does not inherit the Hermes process environment. Model and ffmpeg
+  locations are passed as explicit CLI flags (see
+  `tests/test_env_isolation.py`).
 - **Background processes**: none.
 - **Binary digests**: the native lib + CLI are verified against the
   SHA256SUMS published with the same GitHub release — those digests are not
@@ -206,10 +216,13 @@ universal and shared by all language models.
 
 ## Status
 
-**v1.0.4 — live.** Installer trust-model disclosures: binary digests are
-release-verified (SLSA attestations available), model digests pinned in
-`pins.txt`, and the plugin install is pinned to the tagged revision
-(`hermes plugins install --ref`). Comma-separated language subsets and the
-38-model catalog (upstream rev `169abbc3`) from v1.0.3. Prebuilt binaries
-for 6 targets on
-[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.4).
+**v1.0.5 — live.** The transcription CLI runs with an explicit minimal
+environment (system paths, temp location, locale — no inheritance of the
+Hermes process env; models and ffmpeg travel as explicit CLI flags), with
+an isolation test in `tests/test_env_isolation.py`. Installer trust-model
+disclosures from v1.0.4: binary digests release-verified (SLSA attestations
+available), model digests pinned in `pins.txt`, plugin install pinned to
+the tagged revision (`hermes plugins install --ref`). Comma-separated
+language subsets and the 38-model catalog (upstream rev `169abbc3`) from
+v1.0.3. Prebuilt binaries for 6 targets on
+[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.5).

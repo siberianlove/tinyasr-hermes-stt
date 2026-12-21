@@ -17,6 +17,7 @@ implement ``push_audio``/``finalize``/``partial_transcript``.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -67,6 +68,33 @@ def _resolve_language(language: Optional[str]) -> tuple[str, Optional[str]]:
     return "", None
 
 
+def _minimal_env() -> dict[str, str]:
+    """Explicit minimal environment for the transcription CLI subprocess.
+
+    The CLI must not inherit the Hermes process environment (it may hold
+    credentials or tokens unrelated to transcription), so only what the
+    CLI actually needs is passed: system paths, a temp location and the
+    locale. Model and ffmpeg locations travel as explicit CLI flags, so
+    no HOME/XDG/library-path variables are required.
+    """
+    env: dict[str, str] = {}
+    if os.name == "nt":
+        system_root = os.environ.get("SystemRoot", r"C:\Windows")
+        env["PATH"] = system_root + r"\system32"
+        for var in ("TEMP", "TMP"):
+            value = os.environ.get(var)
+            if value:
+                env[var] = value
+    else:
+        env["PATH"] = "/usr/bin:/bin"
+        env["TMPDIR"] = tempfile.gettempdir()
+        for var in ("LANG", "LC_ALL", "LC_CTYPE"):
+            value = os.environ.get(var)
+            if value:
+                env[var] = value
+    return env
+
+
 class TinyASRBatchProvider(TranscriptionProvider):
     """File-based transcription via the CLI binary."""
 
@@ -95,9 +123,16 @@ class TinyASRBatchProvider(TranscriptionProvider):
                 "--input", file_path,
                 "--output", out_path,
             ]
-            if model:
-                cmd += ["--asr-model", model]
+            # Model locations travel as explicit flags so the CLI never
+            # falls back to environment-based discovery (the child runs
+            # with a minimal env that carries no HOME/XDG variables).
+            cmd += ["--asr-model", model or str(paths.asr_model())]
+            cmd += ["--vad-model", str(paths.vad_model())]
             ffmpeg = paths.ffmpeg_binary()
+            if ffmpeg is None:
+                # Resolve in the parent (full PATH): the child runs with a
+                # minimal env, so a bare "ffmpeg" lookup there could fail.
+                ffmpeg = shutil.which("ffmpeg")
             if ffmpeg:
                 cmd += ["--ffmpeg", ffmpeg]
             if language and language.lower() not in _AUTO_LANGUAGES:
@@ -110,6 +145,7 @@ class TinyASRBatchProvider(TranscriptionProvider):
                 capture_output=True,
                 text=True,
                 timeout=300,
+                env=_minimal_env(),
             )
             if result.returncode != 0:
                 error = result.stderr.strip() or "CLI exited non-zero"
