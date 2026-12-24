@@ -117,6 +117,79 @@ fn discover_model(explicit: Option<&str>, default_name: &str, ext: &str) -> Resu
         .ok_or_else(|| format!("no *.{} model found under {}", ext, models_dir.display()))
 }
 
+// ── language resolution (v10: one language per transcription) ─────────
+
+/// Resolve `--language` to the single language v10 Transcription requires.
+/// A single code is validated against the model; "auto" and comma-separated
+/// subsets are resolved with the tinylid model.
+fn resolve_language(language: &str, audio: &[f32], models_langs: &[&str]) -> Result<String, String> {
+    if language.eq_ignore_ascii_case("auto") || language.is_empty() {
+        // auto: pick the best among all model languages.
+        return detect_language(audio, models_langs, models_langs);
+    }
+    if language.contains(',') {
+        // subset: validate each code, then pick the best among them.
+        let mut picked: Vec<String> = Vec::new();
+        for code in language.split(',') {
+            let code = code.trim();
+            if code.is_empty() {
+                continue;
+            }
+            if !models_langs.iter().any(|c| c.eq_ignore_ascii_case(code)) {
+                return Err(format!(
+                    "unsupported language '{}', supported: {:?} (or use --language auto)",
+                    code, models_langs
+                ));
+            }
+            picked.push(code.to_string());
+        }
+        if picked.is_empty() {
+            return Err(format!("no language codes in '{}'", language));
+        }
+        let cand: Vec<&str> = picked.iter().map(|s| s.as_str()).collect();
+        return detect_language(audio, &cand, models_langs);
+    }
+    // single code
+    let code = language.trim();
+    if !models_langs.iter().any(|c| c.eq_ignore_ascii_case(code)) {
+        return Err(format!(
+            "unsupported language '{}', supported: {:?} (or use --language auto)",
+            code, models_langs
+        ));
+    }
+    Ok(code.to_string())
+}
+
+/// Pick one language with the tinylid model. `candidates` restricts the
+/// choice; falls back to the model's first language when no speech is heard.
+fn detect_language(audio: &[f32], candidates: &[&str], models_langs: &[&str]) -> Result<String, String> {
+    let lid_path = data_root().join("models").join("tinylid.bin");
+    let lid_bytes = fs::read(&lid_path).map_err(|e| {
+        format!(
+            "cannot read tinylid model {}: {} — run the installer to update it",
+            lid_path.display(),
+            e
+        )
+    })?;
+    let mut lid = tinyasr::lid::Model::from_bytes(&lid_bytes)
+        .map_err(|e| format!("invalid tinylid model {}: {}", lid_path.display(), e))?;
+    // VAD narrows detection to speech; optional (detection still works without).
+    let vad_path = data_root().join("models").join(VAD_MODEL);
+    if let Ok(vad) = fs::read(&vad_path) {
+        let _ = lid.set_vad(&vad);
+    }
+    // Detection only needs the start of the recording.
+    let window = tinyasr::lid::first_30s(audio, 16000);
+    match lid.detect(window, candidates) {
+        Some((lang, _prob)) => Ok(lang),
+        None => {
+            let fb = models_langs.first().copied().unwrap_or("en");
+            eprintln!("warning: tinylid heard no speech; using '{}'", fb);
+            Ok(fb.to_string())
+        }
+    }
+}
+
 // ── transcribe subcommand ────────────────────────────────────────────
 
 fn run_transcribe(
@@ -207,39 +280,16 @@ fn run_transcribe(
         })
         .map_err(|e| format!("failed to load models: {}", e))?;
 
-        // "auto" (or empty) = all model languages, per-turn detection.
-        // Comma-separated codes pin a subset, e.g. "en,ru" — each code is
-        // validated against the model's languages.
-        let auto = language.eq_ignore_ascii_case("auto") || language.is_empty();
-        let langs: Vec<&str> = if auto {
-            Vec::new()
-        } else {
-            let supported = models.langs();
-            let mut picked: Vec<&str> = Vec::new();
-            for code in language.split(',') {
-                let code = code.trim();
-                if code.is_empty() {
-                    continue;
-                }
-                if !supported.iter().any(|c| c.eq_ignore_ascii_case(code)) {
-                    return Err(format!(
-                        "unsupported language '{}', supported: {:?} (or use --language auto)",
-                        code, supported
-                    ));
-                }
-                picked.push(code);
-            }
-            if picked.is_empty() {
-                return Err(format!("no language codes in '{}'", language));
-            }
-            picked
-        };
+        // v10 recognizes exactly ONE language per transcription. A single code
+        // is used as-is; "auto" and comma-separated subsets are resolved up
+        // front with tinylid (lid::Model::detect) to one model language.
+        let lang = resolve_language(language, f32_slice, &models.langs())?;
 
         // Chunked full-context transcription (upstream file.rs API as of rev
-        // b73ffea2): create, feed the audio, mark end-of-audio, then drain
-        // decoded pieces via the iterator. Empty `langs` = all model languages
-        // with per-piece selection (auto); a non-empty slice pins the subset.
-        let mut transcription = Transcription::new(&models, &langs, 4);
+        // 39021c53): one language, feed the audio, mark end-of-audio, then
+        // drain decoded pieces via the iterator.
+        let mut transcription = Transcription::new(&models, &lang, 4)
+            .map_err(|e| format!("failed to start transcription: {}", e))?;
         transcription.push(f32_slice);
         transcription.finish();
 
@@ -296,9 +346,12 @@ fn run_check(asr_model_path: &str, vad_model_path: &str) -> Result<(), String> {
 
     let langs = models.langs();
     eprintln!("check: OK");
+    eprintln!("  tinyasr ABI: {}", tinyasr::version());
     eprintln!("  supported languages: {:?}", langs);
     eprintln!("  ASR model: {} bytes", asr_data.len());
     eprintln!("  VAD model: {} bytes", vad_data.len());
+    let lid_path = data_root().join("models").join("tinylid.bin");
+    eprintln!("  tinylid model: {}", if lid_path.is_file() { "present" } else { "missing" });
 
     Ok(())
 }
