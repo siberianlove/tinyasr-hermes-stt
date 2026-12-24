@@ -56,7 +56,7 @@ model is universal and downloaded with every bundle.
 | ka-hy.tzf.gz | ka/hy | 35 MB | `28977ea8f4dae34968e1bc8f717dc8c34773fdbad97e5991c4fa369e22e5d73b` |
 | kk-ky.tzf.gz | kk/ky | 36 MB | `8cebf29c2f128fbbeed46a93681f47303dc80d0418a723671ba56fe2c2da1f06` |
 | ko.tzf.gz | ko | 36 MB | `90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0` |
-| ku.tzf.gz | ku | 35 MB | `01b0e37117b6f226abdae3251ce822bee8b8712c7da948efef850e506589ad92` |
+| ku.tzf.gz | ku-Sorani, ku-Kurmanji | 35 MB | `9036cad19914bbdef6e57e75632c397bfea8a38fa2c247ac07098deb73e4b04a` |
 | lt-lv.tzf.gz | lt/lv | 35 MB | `908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991` |
 | mn.tzf.gz | mn | 35 MB | `4ad0c074a4996f2e7de27a96504b5967fb53dc218b1c701c7c7b34d87f50f295` |
 | my.tzf.gz | my | 34 MB | `d0deec7b8c745e5f66424c3b98e745d300b0c5f881372a040216dfcbdffda7ce` |

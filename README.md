@@ -16,13 +16,13 @@ powered by [TinyASR](https://github.com/dkaraush/tinyasr) (Zipformer models).
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.6/installer/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.6/installer/install.ps1 | iex
 ```
 
 The installer downloads the prebuilt native library + CLI for your OS/arch
@@ -70,7 +70,7 @@ To pick a model up front (skips the prompt):
 
 ```bash
 # piped form — flags go after `bash -s --`
-curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.sh | bash -s -- --model ja
+curl -fsSL https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.6/installer/install.sh | bash -s -- --model ja
 
 # clone form
 bash installer/install.sh --model ja
@@ -79,7 +79,7 @@ bash installer/install.sh --model ja
 ```powershell
 # piped form — no flags through `irm | iex`; set the env var instead
 $env:TINYASR_MODEL = "ja"
-irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.5/installer/install.ps1 | iex
+irm https://raw.githubusercontent.com/siberianlove/tinyasr-hermes-stt/v1.0.6/installer/install.ps1 | iex
 
 # clone form
 powershell -ExecutionPolicy Bypass -File installer\install.ps1 -Model ja
@@ -216,13 +216,14 @@ universal and shared by all language models.
 
 ## Status
 
-**v1.0.5 — live.** The transcription CLI runs with an explicit minimal
-environment (system paths, temp location, locale — no inheritance of the
-Hermes process env; models and ffmpeg travel as explicit CLI flags), with
-an isolation test in `tests/test_env_isolation.py`. Installer trust-model
-disclosures from v1.0.4: binary digests release-verified (SLSA attestations
-available), model digests pinned in `pins.txt`, plugin install pinned to
-the tagged revision (`hermes plugins install --ref`). Comma-separated
-language subsets and the 38-model catalog (upstream rev `169abbc3`) from
-v1.0.3. Prebuilt binaries for 6 targets on
-[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.5).
+**v1.0.6 — live.** Upstream tinyasr updated to rev `b73ffea2`: faster
+first text chunk in streaming, ~2.5x faster language detection on arm64,
+tinylid and context biasing merged upstream (not yet required by the
+plugin), Kurdish model remapped (ku-Sorani/ku-Kurmanji). Plugin code is
+unchanged from v1.0.5 (explicit minimal CLI environment + isolation
+test); `ku.tzf.gz` re-pinned (the only model file changed upstream).
+Trust-model disclosures from v1.0.4: binary digests release-verified
+(SLSA attestations available), model digests pinned in `pins.txt`,
+plugin install pinned to the tagged revision (`hermes plugins install
+--ref`). Prebuilt binaries for 6 targets on
+[Releases](https://github.com/siberianlove/tinyasr-hermes-stt/releases/tag/v1.0.6).

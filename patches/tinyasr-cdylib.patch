@@ -1,9 +1,9 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 1a2a03b..08df272 100644
+index ea48d12..ad4cc97 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -5,7 +5,7 @@ edition = "2024"
- license = "GPL-3.0-or-later"
+@@ -11,7 +11,7 @@ include = ["src/**", "include/**", "Cargo.toml", "README.md", "LICENSE"]
+ readme = "README.md"
  
  [lib]
 -crate-type = ["rlib", "staticlib"]

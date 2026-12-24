@@ -235,7 +235,13 @@ fn run_transcribe(
             picked
         };
 
-        let mut transcription = Transcription::new(&models, f32_slice, &langs, 4);
+        // Chunked full-context transcription (upstream file.rs API as of rev
+        // b73ffea2): create, feed the audio, mark end-of-audio, then drain
+        // decoded pieces via the iterator. Empty `langs` = all model languages
+        // with per-piece selection (auto); a non-empty slice pins the subset.
+        let mut transcription = Transcription::new(&models, &langs, 4);
+        transcription.push(f32_slice);
+        transcription.finish();
 
         // Collect all words and join them
         let mut all_words: Vec<Word> = Vec::new();

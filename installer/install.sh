@@ -30,8 +30,8 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 REPO_OWNER="siberianlove"
 REPO_NAME="tinyasr-hermes-stt"
-RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.5}"
-UPSTREAM_TINYASR_REV="169abbc3984a909935e89b4b538fa70844863233"
+RELEASE_TAG="${TINYASR_RELEASE_TAG:-v1.0.6}"
+UPSTREAM_TINYASR_REV="b73ffea21edba35461d3d651cb6f12960325fe7a"
 UPSTREAM_MODEL_BASE="https://raw.githubusercontent.com/dkaraush/tinyasr/${UPSTREAM_TINYASR_REV}/models"
 DEFAULT_MODEL="en-ru-uk"
 DEFAULT_LANGUAGE="auto"

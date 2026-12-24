@@ -42,8 +42,8 @@ $ErrorActionPreference = "Stop"
 # --- Config -----------------------------------------------------------------
 $RepoOwner = "siberianlove"
 $RepoName  = "tinyasr-hermes-stt"
-$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.5" }
-$UpstreamRev = "169abbc3984a909935e89b4b538fa70844863233"
+$ReleaseTag = if ($env:TINYASR_RELEASE_TAG) { $env:TINYASR_RELEASE_TAG } else { "v1.0.6" }
+$UpstreamRev = "b73ffea21edba35461d3d651cb6f12960325fe7a"
 $UpstreamModelBase = "https://raw.githubusercontent.com/dkaraush/tinyasr/$UpstreamRev/models"
 
 if (-not $ModelExplicit -and $env:TINYASR_MODEL) { $Model = $env:TINYASR_MODEL; $ModelExplicit = $true }

@@ -8,7 +8,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  TINYASR_REV: "169abbc3984a909935e89b4b538fa70844863233"
+  TINYASR_REV: "b73ffea21edba35461d3d651cb6f12960325fe7a"
 
 jobs:
   build:
@@ -170,9 +170,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/* \
-            --title "TinyASR STT $GITHUB_REF_NAME" \
-            --generate-notes
+          # Release notes: the section for this tag from CHANGELOG.md;
+          # fall back to GitHub auto-notes when the tag has no section.
+          awk -v tag="$GITHUB_REF_NAME" '
+            index($0, "## [" tag "]") == 1 { found = 1; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ -s release-notes.md ]; then
+            gh release create "$GITHUB_REF_NAME" release/* \
+              --title "TinyASR STT $GITHUB_REF_NAME" \
+              --notes-file release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" release/* \
+              --title "TinyASR STT $GITHUB_REF_NAME" \
+              --generate-notes
+          fi
 
       - name: Release summary
         shell: bash
