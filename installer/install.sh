@@ -385,6 +385,9 @@ install_model() { # install_model <archive-name> <output-name>
 
 install_model "${MODEL}.tzf.gz" "${MODEL}.tzf"
 install_model "silero_vad.onnx.gz" "silero_vad.onnx"
+# tinylid language-ID model: used by the v10 backend to pick a single
+# language for auto / multi-language sessions. Harmless on v8 (ignored).
+install_model "tinylid.bin.gz" "tinylid.bin"
 
 # ---------------------------------------------------------------------------
 # 4. ffmpeg check (external dependency, not vendored)

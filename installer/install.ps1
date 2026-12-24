@@ -302,6 +302,9 @@ function Install-Model($archive, $outName) {
 
 Install-Model "$Model.tzf.gz" "$Model.tzf"
 Install-Model "silero_vad.onnx.gz" "silero_vad.onnx"
+# tinylid language-ID model: used by the v10 backend to pick a single
+# language for auto / multi-language sessions. Harmless on v8 (ignored).
+Install-Model "tinylid.bin.gz" "tinylid.bin"
 
 # --- 4. ffmpeg check -----------------------------------------------------------
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {

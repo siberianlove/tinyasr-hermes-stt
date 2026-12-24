@@ -2,7 +2,7 @@
 
 Resolution order (first hit wins):
   1. Environment overrides: TINYASR_HOME, TINYASR_CLI, TINYASR_LIB,
-     TINYASR_ASR_MODEL, TINYASR_VAD_MODEL, TINYASR_FFMPEG
+     TINYASR_ASR_MODEL, TINYASR_VAD_MODEL, TINYASR_LID_MODEL, TINYASR_FFMPEG
   2. Platform data directory (<root>/bin, <root>/lib, <root>/models),
      laid out by the installer (installer/install.sh | install.ps1)
   3. Legacy development workspace (old layout, kept for migration)
@@ -20,6 +20,7 @@ APP_NAME = "tinyasr-hermes-stt"
 CLI_NAME = "tinyasr-hermes-stt.exe" if sys.platform == "win32" else "tinyasr-hermes-stt"
 DEFAULT_ASR_MODEL = "en-ru-uk.tzf"
 VAD_MODEL = "silero_vad.onnx"
+LID_MODEL = "tinylid.bin"
 LEGACY_DEV_WORKSPACE = Path.home() / ".local" / "share" / "tinyasr-hermes-dictation"
 
 
@@ -118,6 +119,11 @@ def asr_model() -> Path:
 
 def vad_model() -> Path:
     return _resolve_model("TINYASR_VAD_MODEL", VAD_MODEL, is_asr=False)
+
+
+def lid_model() -> Path:
+    """Language-ID model (tinylid.bin); required by the v10 (ABI 10) backend."""
+    return _resolve_model("TINYASR_LID_MODEL", LID_MODEL, is_asr=False)
 
 
 def cli_binary() -> Path:
